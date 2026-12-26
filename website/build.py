@@ -9,8 +9,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/agents">Agents</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
-      <a href="https://github.com/runnel-stream/runnel">GitHub</a>
-      <a class="cta" href="/#access">Get early access</a>
+      <a class="cta" href="https://github.com/runnel-stream/runnel">Get it on GitHub</a>
     </nav>
   </div>
 </header>
@@ -98,7 +97,7 @@ HOME = '''<section class="hero"><div class="wrap">
   <p class="kicker">Cloud-agnostic pipeline engine &middot; alpha</p>
   <h1>The pipeline engine your AI agent can operate.<br>On any cloud, or your laptop.</h1>
   <p class="lead">Runnel runs data and GPU pipelines as plain containers on any Kubernetes: any cloud, your own servers, or your laptop. An agent builds, runs and debugs them through 44 built-in tools. Your data never leaves your cloud account.</p>
-  <div class="row"><a class="btn" href="#access">Get early access</a><a class="btn ghost" href="/agents">See what an agent can do</a></div>
+  <div class="row"><a class="btn" href="https://github.com/runnel-stream/runnel">Get it on GitHub</a><a class="btn ghost" href="/agents">See what an agent can do</a></div>
   <pre style="max-width:720px;margin-top:28px;font-size:15px;padding:22px 24px"><code><span class="c"># all you need is Docker</span>
 brew install runnel-stream/tap/runnel
 runnel up</code></pre>
@@ -184,9 +183,9 @@ runnel up</code></pre>
 </div></section>
 
 <section id="access"><div class="wrap">
-  <p class="kicker">Early access</p>
+  <p class="kicker">Contact</p>
   <h2>Tell us what you would run</h2>
-  <p class="lead" style="margin-bottom:26px">We are looking for a few teams with real pipelines and their own cluster.</p>
+  <p class="lead" style="margin-bottom:26px">Runnel is open source and free to run. If you have real pipelines and a cluster of your own, we would like to hear from you.</p>
   <form class="access" method="post" action="{{ form.early_access.action }}">
     <div><label for="f-email">Work email *</label><input id="f-email" name="email" type="email" maxlength="200" required autocomplete="email"></div>
     <div><label for="f-name">Name *</label><input id="f-name" name="name" type="text" maxlength="200" required autocomplete="name"></div>
@@ -254,7 +253,7 @@ run_logs       {node: train}                                        <span class=
 <span class="c"># the node's pod is deleted on purpose</span>
 run_logs       {node: train}                                        <span class="c">&rarr; "starting at step 231 on cuda"</span>
 wait_for_run   {run: pytorch-smoke-1798063086}                      <span class="c">&rarr; succeeded</span></code></pre>
-  <div class="row"><a class="btn" href="/#access">Get early access</a></div>
+  <div class="row"><a class="btn" href="https://github.com/runnel-stream/runnel">Get it on GitHub</a></div>
 </div></section>'''
 
 SECURITY = '''<section class="hero"><div class="wrap">
@@ -300,7 +299,7 @@ RILLS = '''<section class="hero"><div class="wrap">
 <section class="tight"><div class="wrap">
   <h2>Need one that is not here?</h2>
   <p class="lead">Any container that reads stdin and writes stdout is a node already. Add a small descriptor and it becomes a rill with a config form.</p>
-  <div class="row"><a class="btn" href="/#access">Get early access</a></div>
+  <div class="row"><a class="btn" href="https://github.com/runnel-stream/runnel/blob/main/docs/guide/rills.md">How to write a rill</a></div>
 </div></section>'''
 
 def page(path, html, title, desc, js=""):
