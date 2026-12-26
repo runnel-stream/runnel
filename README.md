@@ -23,17 +23,26 @@ or on your own machine, with your own bucket.
 
 ## Try it on your machine
 
-You need Docker. Build the command-line tool and start a local cluster:
+You need Docker, with 4 GB of memory or more given to it.
 
-    go build -o bin/runnel ./cmd/runnel
-    bin/runnel up --tag 0.1.0
-    bin/runnel console --local
+    brew install runnel-stream/tap/runnel
+    runnel up
+    runnel console --local
 
 `runnel up` creates a one-node kind cluster in Docker and installs Runnel
-into it from the public images of release 0.1.0 (a binary built from
-source has no release version, so it needs `--tag`). `runnel mcp --local` connects an agent to it,
-and `runnel down` stops it. See [docs/guide/local.md](docs/guide/local.md)
-for what was tested and what was not.
+into it from the public images of the same release. `runnel mcp --local`
+connects an agent to it, and `runnel down` stops it and keeps the data. See
+[docs/guide/local.md](docs/guide/local.md) for what was tested and what was
+not.
+
+Without Homebrew, take the binary for your platform from the
+[releases](https://github.com/runnel-stream/runnel/releases), or build it:
+
+    go build -o bin/runnel ./cmd/runnel
+    bin/runnel up --tag 0.2.0
+
+A binary built from source has no release version, so it needs `--tag` to
+say which images to install.
 
 ## Install on a cluster
 

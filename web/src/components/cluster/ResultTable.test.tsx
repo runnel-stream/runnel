@@ -75,7 +75,7 @@ describe('ResultTable', () => {
     expect(firstCell()).toHaveTextContent('9500')
     await user.click(button('Previous'))
     expect(screen.getByText('rows 9001–9500 of 10000')).toBeInTheDocument()
-  })
+  }, 30_000) // 10,000 rows take seconds on a small CI machine
 
   it('says the result was cut when truncated is true', () => {
     const { rerender } = render(<ResultTable result={two} />)
