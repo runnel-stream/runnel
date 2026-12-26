@@ -1,0 +1,8 @@
+apiVersion: runnel.stream/v1alpha1
+kind: Schedule
+metadata: {name: api-to-postgres-hourly}
+spec:
+  pipelineRef: {name: api-to-postgres}
+  cron: "5 * * * *"
+  timeZone: UTC
+  overlap: Skip

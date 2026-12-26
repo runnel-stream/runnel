@@ -1,0 +1,46 @@
+# Copies yesterday's rows of a PostgreSQL table into a BigQuery table, one
+# partition per day. See README.md for what to change.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: postgres-to-bigquery}
+spec:
+  nodes:
+    - id: start
+      rill: inline@0.1.1
+      config: {value: go}
+    - id: read
+      rill: sql@0.1.0
+      credentials: {static: shop-db}
+      config:
+        driver: postgres
+        mode: query
+        credential: shop-db
+        host: shop-db.example.com
+        database: shop
+        user: reader
+        statementTimeoutMs: 600000
+        query: |
+          SELECT id, customer, total, status, created_at
+          FROM orders
+          WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') - interval '1 day'
+            AND created_at <  date_trunc('day', now() AT TIME ZONE 'UTC')
+    - id: load
+      rill: bigquery@0.1.1
+      credentials: {gcp: warehouse}
+      config:
+        project: my-project
+        location: EU
+        mode: load
+        dataset: shop
+        table: orders
+        writeDisposition: append
+        createDisposition: ifNeeded
+        schema:
+          - {name: id, type: INT64, mode: REQUIRED}
+          - {name: customer, type: STRING}
+          - {name: total, type: NUMERIC}
+          - {name: status, type: STRING}
+          - {name: created_at, type: TIMESTAMP}
+  edges:
+    - {from: start, to: read}
+    - {from: read, to: load}

@@ -1,0 +1,9 @@
+apiVersion: runnel.stream/v1alpha1
+kind: Schedule
+metadata: {name: postgres-to-bigquery-daily}
+spec:
+  pipelineRef: {name: postgres-to-bigquery}
+  cron: "30 1 * * *"
+  timeZone: UTC
+  overlap: Skip
+  startingDeadline: 6h

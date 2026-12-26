@@ -1,0 +1,40 @@
+# HTTP API to PostgreSQL
+Fetches a JSON list from an HTTP API every hour and upserts its items into a PostgreSQL table.
+
+`start` → `fetch` (http) → `split` (js) → `pick` (json-map) → `write` (sql).
+
+## Objects
+
+- Pipeline `api-to-postgres`
+- Schedule `api-to-postgres-hourly`: minute 5 of every hour, no new Run
+  while the last one has not ended. Apply it last, or leave it out.
+
+## Credentials to ask the user for
+
+| Name | Kind | Keys |
+|---|---|---|
+| `orders-api` | static | `token`: the API's bearer token |
+| `shop-db` | static | `password` of the database user; `ca` when the server has a private certificate authority |
+
+## What to change
+
+- `fetch`: `url`, `params`, and `auth` (`bearer`, `header` or `basic`; take
+  `auth` and the node's `credentials` out for an open API).
+- `split`: the field that holds the list. The whole answer must be JSON on
+  one line, as most APIs send it.
+- `pick`: the table's columns, each with the dot path of its value in an
+  item.
+- `write`: `host`, `database`, `user`, `table`, `keyColumns`. The table
+  must exist and have a unique index on exactly `keyColumns`.
+
+## Run it
+
+`apply_pipeline`, then `start_run` with no params and `wait_for_run`. Check
+the rows with `run_samples` on `pick`. Then `apply_schedule`.
+
+## Limits
+
+- One request, one page: an API that pages needs one `http` node in mode
+  `transform` after a node that writes the page numbers.
+- An item that the API no longer lists stays in the table.
+- A second Run writes the same rows again, which the upsert makes harmless.

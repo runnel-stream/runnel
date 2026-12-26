@@ -1,0 +1,42 @@
+# Reads the CSV files under an S3 prefix and upserts their records into a
+# PostgreSQL table. See README.md for what to change.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: s3-csv-to-postgres}
+spec:
+  params:
+    type: object
+    required: [prefix]
+    properties:
+      prefix: {type: string, minLength: 1, maxLength: 512}
+  nodes:
+    - id: read
+      rill: s3-read@0.1.0
+      credentials: {aws: data-lake}
+      config:
+        bucket: my-data
+        prefix: "{{$.prefix}}"
+        region: eu-west-1
+    # The files must not have a header line: the second file's header would
+    # be read as a record. The names are given here instead.
+    - id: parse
+      rill: csv-json@0.1.1
+      config:
+        header: false
+        columns: [id, customer, total, status, created_at]
+    - id: write
+      rill: sql@0.1.0
+      credentials: {static: shop-db}
+      config:
+        driver: postgres
+        mode: write
+        credential: shop-db
+        host: shop-db.example.com
+        database: shop
+        user: loader
+        table: orders
+        onConflict: update
+        keyColumns: [id]
+  edges:
+    - {from: read, to: parse}
+    - {from: parse, to: write}

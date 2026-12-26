@@ -207,7 +207,7 @@ func (e *env) fakeOperator(ns string) {
 var (
 	readOnlyTools = []string{"list_projects", "get_project", "get_environment", "get_bundle", "list_pipelines",
 		"get_pipeline", "list_queues", "list_schedules", "list_notifiers", "list_runs", "get_run", "run_logs", "run_samples", "run_spans", "run_stats", "query_history", "cost", "read_stream", "graph",
-		"wait_for_run", "wait_for_environment", "list_node_classes", "get_guide",
+		"wait_for_run", "wait_for_environment", "list_node_classes", "get_guide", "get_recipe",
 		"list_rills", "get_rill", "list_registries", "scan_registry", "list_credentials"}
 	// apply_* replace an object of the same name: destructive, idempotent.
 	destructiveTools = []string{"remove_environment", "delete_pipeline", "delete_queue", "apply_pipeline", "apply_queue", "stop_run",
@@ -226,7 +226,7 @@ func TestToolsListed(t *testing.T) {
 	}
 	want := slices.Concat(readOnlyTools, destructiveTools, additiveTools)
 	require.Len(t, got, len(want))
-	require.Len(t, want, 44)
+	require.Len(t, want, 45)
 	for _, name := range want {
 		tl, ok := got[name]
 		require.True(t, ok, "tool %s", name)

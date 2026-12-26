@@ -1,0 +1,8 @@
+apiVersion: runnel.stream/v1alpha1
+kind: Schedule
+metadata: {name: kafka-to-elasticsearch-5m}
+spec:
+  pipelineRef: {name: kafka-to-elasticsearch}
+  cron: "*/5 * * * *"
+  timeZone: UTC
+  overlap: Skip

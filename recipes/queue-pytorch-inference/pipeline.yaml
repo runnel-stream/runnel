@@ -1,0 +1,39 @@
+# Scores one file of rows with a PyTorch model: the Run of one queue item.
+# See README.md for what to change.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: queue-pytorch-inference}
+spec:
+  params:
+    type: object
+    required: [object]
+    properties:
+      object: {type: string, minLength: 1, maxLength: 512}
+  nodes:
+    - id: read
+      rill: gcs-read@0.1.2
+      credentials: {gcp: ml-data}
+      config:
+        bucket: my-data
+        object: "in/{{$.object}}"
+    # main.py and the model's weights are in the package folder. main.py
+    # reads rows on stdin and writes rows on stdout.
+    - id: score
+      rill: pytorch@0.1.0
+      resources:
+        requests: {cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi}
+        limits: {memory: 4Gi}
+      credentials: {gcp: ml-data}
+      config:
+        package: gs://my-data/models/scorer/
+        entry: main.py
+    - id: write
+      rill: gcs-write@0.1.2
+      credentials: {gcp: ml-data}
+      config:
+        bucket: my-data
+        object: "out/{{$.object}}"
+        contentType: application/x-ndjson
+  edges:
+    - {from: read, to: score}
+    - {from: score, to: write}

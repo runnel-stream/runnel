@@ -1,0 +1,9 @@
+apiVersion: runnel.stream/v1alpha1
+kind: Queue
+metadata: {name: inference}
+spec:
+  pipelineRef: {name: queue-pytorch-inference}
+  maxConcurrent: 4
+  maxAttempts: 3
+  retryBackoff: {min: 30s, max: 10m}
+  itemTimeout: 1h

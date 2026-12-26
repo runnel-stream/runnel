@@ -70,6 +70,7 @@ working name, mflow.
 | `query/` | the run-history query sidecar |
 | `sdk/` | a Go package for programs that run as nodes |
 | `examples/` | small working examples |
+| `recipes/` | ready-made pipelines for common jobs, which an agent gets with `get_recipe` |
 | `website/` | the source of the public site |
 
 ## Contributing and security

@@ -1,0 +1,42 @@
+# Builds a dbt project on PostgreSQL and posts the outcome to Slack. See
+# README.md for what to change.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: dbt-then-slack}
+spec:
+  nodes:
+    - id: start
+      rill: inline@0.1.1
+      config: {value: go}
+    - id: models
+      rill: dbt@0.1.0
+      resources:
+        requests: {cpu: 500m, memory: 1Gi}
+        limits: {memory: 2Gi}
+      credentials: {static: warehouse}
+      config:
+        project:
+          git: {url: "https://github.com/example/shop.git", ref: main, subdir: dbt}
+        credential: warehouse
+        target:
+          type: postgres
+          host: warehouse.example.com
+          database: shop
+          user: dbt
+          schema: analytics
+        command: build
+        select: ["tag:daily"]
+    - id: tell
+      rill: slack@0.1.0
+      credentials: {static: team-slack}
+      config:
+        credential: team-slack
+        channel: "#data"
+        mode: summary
+        text: "dbt built {{count}} models and tests; the last was {{last.name}}: {{last.status}}"
+    - id: end
+      rill: devnull@0.1.0
+  edges:
+    - {from: start, to: models}
+    - {from: models, to: tell}
+    - {from: tell, to: end}

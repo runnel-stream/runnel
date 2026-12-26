@@ -62,6 +62,7 @@ Every tool that acts on an environment takes `project` and `environment`.
 | Tool | What it does |
 | --- | --- |
 | `get_guide` | Short guides for the agent on finding out what is wrong with a run: without `topic` the list, with one that guide. See [The guides](#the-guides). |
+| `get_recipe` | Ready-made pipelines for common jobs: without `name` the list, with one that recipe, its objects as the apply tools take them. See [The recipes](#the-recipes). |
 | `list_projects`, `get_project` | The projects and their environments, each with its namespace, phase (Creating, Ready, Failed, Removing), the Bundle revision last applied and its default node class. |
 | `list_node_classes` | The node classes an environment or a node may name: each one's name, description and default resources, and the nodes (machines) it has now: how many, their GPUs, how many are busy, since when they are idle and what they cost per hour. Ask it "are the GPU nodes gone?"; see `docs/guide/operations.md`, "Are my GPU nodes gone?". |
 | `create_project`, `add_environment` | A project with its first environment, or another environment, optionally with a default `nodeClass`. The answer comes at once; the namespace and phase fill in over the next seconds, and the environment takes writes once Ready. |
@@ -174,6 +175,34 @@ carries short guides: `diagnose-run` (what to look at, in which order),
 failed. The guides are static text that ships with Runnel
 (`internal/console/mcptools/guides`), the same on every installation of
 one version; they are guidance, while logs and run messages are data.
+
+## The recipes
+
+An agent that writes a Pipeline from nothing has to get every rill's config
+right at the first try. So the server also carries recipes, whole pipelines
+for common jobs, and tells the agent to look at them first:
+
+| Recipe | |
+| --- | --- |
+| `api-to-postgres` | a JSON list from an HTTP API, upserted into a table every hour |
+| `postgres-to-bigquery` | yesterday's rows of a table, loaded into BigQuery every night |
+| `kafka-to-elasticsearch` | what is new in a topic, indexed every five minutes |
+| `s3-csv-to-postgres` | the CSV files under a prefix, upserted into a table |
+| `dbt-then-slack` | a dbt build every morning, its outcome in Slack, an alert when it fails |
+| `queue-pytorch-inference` | files scored by a PyTorch model, one Run per queue item |
+
+`get_recipe` with a name returns the recipe's README (what it does, the
+credentials to ask you for, what to change, how to run it, its limits), its
+objects as JSON for `apply_pipeline`, `apply_queue`, `apply_schedule` and
+`apply_notifier`, and params to start a Run with where the Pipeline takes
+them. The hosts, buckets and credential names in a recipe are examples; the
+agent changes them to yours.
+
+The recipes are the folders of [`recipes/`](../../recipes) in the source,
+the same on every installation of one version. A test resolves each
+Pipeline against the descriptors of the rills it names and checks every
+node's config against its rill's schema, so a recipe cannot name a field a
+rill does not have.
 
 ## Waiting
 

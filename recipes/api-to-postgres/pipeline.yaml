@@ -1,0 +1,55 @@
+# Fetches a JSON list from an HTTP API and upserts its items into a
+# PostgreSQL table. See README.md for what to change.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: api-to-postgres}
+spec:
+  nodes:
+    - id: start
+      rill: inline@0.1.1
+      config: {value: go}
+    - id: fetch
+      rill: http@0.1.1
+      credentials: {static: orders-api}
+      config:
+        mode: source
+        url: https://api.example.com/v1/orders
+        params: {limit: "1000"}
+        headers: {Accept: application/json}
+        auth: {credential: orders-api, type: bearer}
+    # The API answers {"items": [...]}: one row per item. For an answer that
+    # is the list itself, return row.
+    - id: split
+      rill: js@0.2.0
+      config:
+        code: |
+          function transform(row) {
+            return row.items;
+          }
+    - id: pick
+      rill: json-map@0.1.1
+      config:
+        fields:
+          id: id
+          customer: customer.id
+          total: total
+          status: status
+          updated_at: updated_at
+    - id: write
+      rill: sql@0.1.0
+      credentials: {static: shop-db}
+      config:
+        driver: postgres
+        mode: write
+        credential: shop-db
+        host: shop-db.example.com
+        database: shop
+        user: loader
+        table: orders
+        onConflict: update
+        keyColumns: [id]
+  edges:
+    - {from: start, to: fetch}
+    - {from: fetch, to: split}
+    - {from: split, to: pick}
+    - {from: pick, to: write}

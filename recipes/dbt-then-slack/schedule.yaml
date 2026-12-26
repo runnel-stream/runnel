@@ -1,0 +1,8 @@
+apiVersion: runnel.stream/v1alpha1
+kind: Schedule
+metadata: {name: dbt-then-slack-daily}
+spec:
+  pipelineRef: {name: dbt-then-slack}
+  cron: "0 6 * * *"
+  timeZone: UTC
+  overlap: Skip

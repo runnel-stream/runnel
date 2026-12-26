@@ -1,0 +1,10 @@
+apiVersion: runnel.stream/v1alpha1
+kind: Notifier
+metadata: {name: dbt-failed}
+spec:
+  format: slack
+  events: [failed]
+  pipelines: [dbt-then-slack]
+  secretRef:
+    name: data-alerts-webhook
+    urlKey: url

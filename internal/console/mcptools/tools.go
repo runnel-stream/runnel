@@ -354,6 +354,7 @@ func (t *tools) add(s *mcp.Server) {
 		})
 	t.addHistory(s, ro, waits, waitSchema)
 	t.addGuides(s, ro)
+	t.addRecipes(s, ro)
 	mcp.AddTool(s, &mcp.Tool{Name: "read_stream", Annotations: ro,
 		InputSchema: schema[streamArgs](func(p map[string]*jsonschema.Schema) {
 			p["mode"].Enum = []any{"head", "tail"}

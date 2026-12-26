@@ -1,0 +1,53 @@
+# Reads what is new in a Kafka topic and indexes each message's JSON value
+# as a document. See README.md for what to change.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: kafka-to-elasticsearch}
+spec:
+  nodes:
+    - id: start
+      rill: inline@0.1.1
+      config: {value: go}
+    - id: read
+      rill: kafka@0.1.0
+      credentials: {static: kafka}
+      config:
+        mode: consume
+        brokers: [kafka-1.example.com:9093, kafka-2.example.com:9093]
+        topic: orders
+        tls: true
+        sasl: scram-sha-512
+        credential: kafka
+        group: runnel-orders-to-search
+        maxMessages: 500000
+    # The document is the message's value. Its _id is the message's place in
+    # the topic, so a message that is read twice replaces its own document.
+    - id: shape
+      rill: js@0.2.0
+      config:
+        code: |
+          function transform(row) {
+            if (row.value === null || typeof row.value !== "object") return null;
+            var doc = row.value;
+            doc.kafka_id = row.topic + "-" + row.partition + "-" + row.offset;
+            doc.kafka_time = row.timestamp;
+            return doc;
+          }
+    - id: index
+      rill: elasticsearch@0.1.0
+      credentials: {static: search}
+      config:
+        mode: bulk
+        url: https://search.example.com:9200
+        credential: search
+        index: orders
+        op: index
+        idField: kafka_id
+        removeIdField: true
+    - id: end
+      rill: devnull@0.1.0
+  edges:
+    - {from: start, to: read}
+    - {from: read, to: shape}
+    - {from: shape, to: index}
+    - {from: index, to: end}
