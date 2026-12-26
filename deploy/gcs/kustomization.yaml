@@ -1,0 +1,85 @@
+# Optional: runs the coordinator on a Google Cloud Storage bucket instead
+# of an S3 store. Not part of ../base; add it to an overlay as a component:
+#
+#   components:
+#     - <path to this repository>/deploy/gcs
+#
+# The coordinator then takes --gcs-bucket=$(GCS_BUCKET), from the key
+# `bucket` of the ConfigMap runnel-storage, in place of the four --s3-*
+# arguments, and loses the S3 variables and the AWS credentials: it
+# authenticates with Application Default Credentials, on GKE through
+# Workload Identity Federation for its service account runnel-coordinator.
+# No Secret runnel-storage is needed. See "Google Cloud Storage" in
+# ../README.md.
+#
+# Each step first tests the value it changes, so a change to the base's
+# argument or variable order fails the render instead of removing the
+# wrong entry. The arguments before --gcs-bucket keep their indices; those
+# after it move up by three.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: runnel-coordinator
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: coordinator
+      - op: test
+        path: /spec/template/spec/containers/0/args/7
+        value: --s3-path-style=$(S3_PATH_STYLE)
+      - op: remove
+        path: /spec/template/spec/containers/0/args/7
+      - op: test
+        path: /spec/template/spec/containers/0/args/6
+        value: --s3-region=$(S3_REGION)
+      - op: remove
+        path: /spec/template/spec/containers/0/args/6
+      - op: test
+        path: /spec/template/spec/containers/0/args/5
+        value: --s3-bucket=$(S3_BUCKET)
+      - op: remove
+        path: /spec/template/spec/containers/0/args/5
+      - op: test
+        path: /spec/template/spec/containers/0/args/4
+        value: --s3-endpoint=$(S3_ENDPOINT)
+      - op: replace
+        path: /spec/template/spec/containers/0/args/4
+        value: --gcs-bucket=$(GCS_BUCKET)
+      - op: test
+        path: /spec/template/spec/containers/0/env/8/name
+        value: AWS_SECRET_ACCESS_KEY
+      - op: remove
+        path: /spec/template/spec/containers/0/env/8
+      - op: test
+        path: /spec/template/spec/containers/0/env/7/name
+        value: AWS_ACCESS_KEY_ID
+      - op: remove
+        path: /spec/template/spec/containers/0/env/7
+      - op: test
+        path: /spec/template/spec/containers/0/env/6/name
+        value: S3_PATH_STYLE
+      - op: remove
+        path: /spec/template/spec/containers/0/env/6
+      - op: test
+        path: /spec/template/spec/containers/0/env/5/name
+        value: S3_REGION
+      - op: remove
+        path: /spec/template/spec/containers/0/env/5
+      - op: test
+        path: /spec/template/spec/containers/0/env/4/name
+        value: S3_BUCKET
+      - op: replace
+        path: /spec/template/spec/containers/0/env/4
+        value:
+          name: GCS_BUCKET
+          valueFrom:
+            configMapKeyRef: {name: runnel-storage, key: bucket}
+      - op: test
+        path: /spec/template/spec/containers/0/env/3/name
+        value: S3_ENDPOINT
+      - op: remove
+        path: /spec/template/spec/containers/0/env/3

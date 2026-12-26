@@ -1,0 +1,162 @@
+# The credential broker (cmd/runnel-broker): node pods of nodes with
+# credentials ask it, with a projected token of audience runnel-broker, for
+# short-lived credentials (see broker-rbac.yaml for its rights). Two
+# replicas, kept to at least one by the PodDisruptionBudget: a long run
+# refreshes its credentials about every hour and must find one up.
+#
+# It serves the certificate the operator issues for it, the Secret
+# runnel-broker-tls (names runnel-broker.runnel-system.svc and its other
+# forms, a key of its own), so node pods verify it with the CA bundle they
+# verify the coordinator with. The pod waits in ContainerCreating until the operator has written
+# the Secret. With the operator's --tls=false the broker must run with
+# --plaintext instead (see ../README.md, "Turn TLS off").
+#
+# It sends every mint's audit to the run history: to the coordinator's
+# API at its Service, as its own service account (the coordinator's
+# --broker-user), with a projected token of the audience
+# runnel-coordinator, which the kubelet renews, and the operator's CA
+# bundle (ConfigMap runnel-ca of runnel-system, optional: the pod starts
+# before the operator has published it, and the audits wait, then are
+# dropped and counted, until then). A mint never waits for the history.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runnel-broker
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-broker
+    app.kubernetes.io/part-of: runnel
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-broker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runnel-broker
+        app.kubernetes.io/part-of: runnel
+      # Prometheus' usual pod discovery; the endpoint is plain HTTP, and the
+      # NetworkPolicy admits only namespaces labelled runnel.stream/scrape=enabled.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: runnel-broker
+      securityContext:
+        runAsNonRoot: true
+        # The group of the projected coordinator token and CA bundle (mode
+        # 0440): the image's nonroot user.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # Replicas on different nodes when there are several.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: runnel-broker
+      containers:
+        - name: broker
+          image: runnel-broker:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen=:8443
+            - --metrics=:9090
+            - --tls-dir=/var/run/secrets/runnel-tls
+            # Mints served at once (the default, stated to be tuned); more
+            # are answered 503 with Retry-After, and the shims ask again.
+            - --max-in-flight=64
+            - --coordinator-url=https://runnel-coordinator.runnel-system.svc:8045
+            - --coordinator-token-file=/var/run/runnel-broker/coordinator-token
+            - --ca-file=/var/run/runnel-broker/ca/ca.crt
+          ports:
+            - name: mint
+              containerPort: 8443
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: mint
+              scheme: HTTPS
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: mint
+              scheme: HTTPS
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: tls
+              mountPath: /var/run/secrets/runnel-tls
+              readOnly: true
+            - name: coordinator
+              mountPath: /var/run/runnel-broker
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: runnel-broker-tls
+        - name: coordinator
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: runnel-coordinator
+                  expirationSeconds: 3600
+                  path: coordinator-token
+              - configMap:
+                  name: runnel-ca
+                  optional: true
+                  items:
+                    - key: ca.crt
+                      path: ca/ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: runnel-broker
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-broker
+    app.kubernetes.io/part-of: runnel
+spec:
+  selector:
+    app.kubernetes.io/name: runnel-broker
+  ports:
+    - name: mint
+      port: 8443
+      targetPort: mint
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: runnel-broker
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-broker
+    app.kubernetes.io/part-of: runnel
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-broker

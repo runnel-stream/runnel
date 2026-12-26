@@ -1,0 +1,354 @@
+# runnel-console: in this version it runs the project controller, which
+# makes each environment of a Project an enrolled namespace with its own
+# applier (see ../README.md, "Projects and environments").
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runnel-console
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+---
+# Cluster-wide, exactly what the project controller calls:
+# - Projects: read and watch, update (its finalizer), and their status;
+# - Bundles: read and watch, create (an empty one per environment), update
+#   (emptied when an environment is removed) and patch (owner labels);
+# - Runs and Queues: list, before an environment's namespace is deleted;
+# - Namespaces: read and watch, create, patch (the enrolment label) and
+#   delete. RBAC cannot limit these to the console's namespaces; the
+#   admission policy runnel-console-namespace-guard (console-guard.yaml)
+#   does;
+# - the applier's ServiceAccount and Deployment, applied server-side
+#   (patch, create), and Deployments read and watched (its cache holds only
+#   those labelled runnel.stream/owner-project);
+# - RoleBindings applied server-side, read and deleted when one of the same
+#   name has another roleRef;
+# - bind on the nine ClusterRoles it binds per environment, by name: the
+#   API server lets it make a RoleBinding to a ClusterRole it does not hold
+#   only with bind on that role (runnel-stream-reader and
+#   runnel-queue-pusher it binds to itself, so that the coordinator lets it
+#   sample streams and push items there);
+# - get of the namespace guard and its binding, by name: without them it
+#   does not trust the owner labels (see console-guard.yaml); and of the
+#   scope policy and its binding, whose absence it reports.
+# And what its API (internal/console/api) calls:
+# - Projects made and deleted; their environments added and removed by
+#   update;
+# - Pipelines, Queues, Schedules, Notifiers and Runs read and watched,
+#   cluster-wide: the live views watch them;
+# - Notifiers patched: only to set the test-delivery annotation
+#   (runnel.stream/test-delivery), which asks the operator for a test
+#   delivery, since the console cannot read the Secret with the URL;
+#   runnel-console-scope holds the patch to environment namespaces and to
+#   a Notifier's metadata;
+# - Runs made (starting a run) and patched (stopping one: a JSON patch
+#   that adds spec.cancel; never update, never runs/status). The project
+#   controller waits for an environment's Runs to end before it deletes
+#   the namespace, and never stops them itself: a person or an agent does,
+#   through this;
+# - NodeClasses read and watched: the agent picks a class by name;
+# - Nodes listed: how many machines each NodeClass has, what GPUs they
+#   have and since when they are idle (GET /api/nodeclasses);
+# - Rills and RillRegistries read, written and deleted: registries are
+#   added and scanned, rills installed and removed, by any caller (every
+#   change audited). A registry's pull secret it writes and reads in
+#   runnel-registries only (registries-namespace.yaml);
+# - Credentials read, written and deleted by any caller (no roles yet).
+#   Their material it writes, never reads, in runnel-credentials only
+#   (credentials-namespace.yaml).
+# - The PriceList read, made and updated (the Prices tab of Cluster
+#   settings, by any caller, every change audited); never deleted.
+# Secrets, pods and pod logs are not here: it writes Secrets (never reads
+# them) through the ClusterRole runnel-console-secrets, and lists pods and
+# reads their logs through runnel-console-reader, both bound in each
+# environment namespace only. The Secrets it reads are runnel-platform,
+# named in the Role runnel-console in runnel-system, and the registry pull
+# secrets of runnel-registries (Role runnel-console-registries there).
+# The writes of RoleBindings, ServiceAccounts, Deployments, Bundles and
+# Runs, and bind, are cluster-wide here; the admission policy
+# runnel-console-scope (console-scope.yaml) holds them, and its Secret
+# writes, to environment namespaces and to the RoleBindings the controller
+# makes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-console
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [runnel.stream]
+    resources: [projects]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [runnel.stream]
+    resources: [projects/status]
+    verbs: [update]
+  - apiGroups: [runnel.stream]
+    resources: [bundles]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [runnel.stream]
+    resources: [runs]
+    verbs: [get, list, watch, create, patch]
+  - apiGroups: [runnel.stream]
+    resources: [pipelines, queues, schedules]
+    verbs: [get, list, watch]
+  - apiGroups: [runnel.stream]
+    resources: [notifiers]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [runnel.stream]
+    resources: [nodeclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
+  - apiGroups: [runnel.stream]
+    resources: [rills, rillregistries, credentials]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [runnel.stream]
+    resources: [pricelists]
+    verbs: [get, list, watch, create, update]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames:
+      - runnel-environment-operator
+      - runnel-environment-coordinator
+      - runnel-pull-secret-reader
+      - runnel-pull-secret-writer
+      - runnel-applier
+      - runnel-console-secrets
+      - runnel-console-reader
+      - runnel-stream-reader
+      - runnel-queue-pusher
+    verbs: [bind]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [runnel-console-namespace-guard, runnel-console-scope]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runnel-console
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runnel-console
+subjects:
+  - kind: ServiceAccount
+    name: runnel-console
+    namespace: runnel-system
+---
+# In its own namespace only, leader election: get and update of its own
+# Lease by name (runnel-console), create of a Lease (create cannot be
+# limited by name), and the Events it emits on that Lease. And get of one
+# Secret by name, runnel-platform: the platform connector reads the
+# platform credential that `runnel install` writes there. No other Secret
+# of this namespace (its own token included), no list, no write.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runnel-console
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [runnel-console]
+    verbs: [get, update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [runnel-platform]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runnel-console
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runnel-console
+subjects:
+  - kind: ServiceAccount
+    name: runnel-console
+    namespace: runnel-system
+---
+# One replica: its replicas elect a leader (Lease runnel-console), so more
+# are safe but only one works at a time. Every replica serves the UI and
+# API on its own loopback (127.0.0.1:8081, no container port, reached by a
+# port-forward) to whoever holds the token in the Secret runnel-console
+# (key token), which this file does not make: `make kind-up` and `runnel
+# install` create it with a random token. The pod does not start without
+# it. It reaches the coordinator's API (stream samples, queue pushes) at
+# its Service, as its own service account: a projected token of the
+# audience runnel-coordinator, which the kubelet renews, and the operator's
+# CA bundle (ConfigMap runnel-ca of runnel-system, optional: the pod starts
+# before the operator has published it, and those calls fail until then),
+# in the same volume as the UI token.
+#
+# Its sidecar runnel-query (query/) answers read-only SQL over the run
+# history on 127.0.0.1:8091, for the console only. It mirrors the history
+# from the coordinator's read API, as the console's service account too
+# (the same projected token and CA bundle, in a volume of its own without
+# the UI token), into the emptyDir history-cache, read again whole after a
+# restart. It listens on the loopback only, so the kubelet cannot probe it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runnel-console
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-console
+    app.kubernetes.io/part-of: runnel
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-console
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runnel-console
+        app.kubernetes.io/part-of: runnel
+    spec:
+      serviceAccountName: runnel-console
+      securityContext:
+        runAsNonRoot: true
+        # The group of the token file: the image's nonroot user.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: console
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: runnel-console
+                  optional: false
+                  items:
+                    - key: token
+                      path: token
+              - serviceAccountToken:
+                  audience: runnel-coordinator
+                  expirationSeconds: 3600
+                  path: coordinator-token
+              - configMap:
+                  name: runnel-ca
+                  optional: true
+                  items:
+                    - key: ca.crt
+                      path: ca/ca.crt
+        - name: query
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: runnel-coordinator
+                  expirationSeconds: 3600
+                  path: coordinator-token
+              - configMap:
+                  name: runnel-ca
+                  optional: true
+                  items:
+                    - key: ca.crt
+                      path: ca/ca.crt
+        - name: history-cache
+          emptyDir:
+            sizeLimit: 10Gi
+      containers:
+        - name: console
+          image: runnel-console:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --applier-image=runnel-applier:dev
+            - --token-file=/var/run/runnel-console/token
+            - --coordinator-url=https://runnel-coordinator.runnel-system.svc:8045
+            - --coordinator-token-file=/var/run/runnel-console/coordinator-token
+            - --ca-file=/var/run/runnel-console/ca/ca.crt
+          ports:
+            # /metrics, /healthz and /readyz. No NetworkPolicy admits
+            # anyone to it: the kubelet's probes pass on the usual CNIs.
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          volumeMounts:
+            - name: console
+              mountPath: /var/run/runnel-console
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # Its cache holds every Namespace, Project, Bundle, Pipeline, Queue,
+          # Schedule, Notifier and Run of the cluster and the appliers'
+          # Deployments: more than an applier's. Runs, Pipelines, Queues,
+          # Schedules and Notifiers are cached trimmed (no managed fields; a
+          # Run without its parameters, frozen pipeline spec and topology),
+          # but a cluster of many Runs still needs room.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+        - name: query
+          image: runnel-query:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen=127.0.0.1:8091
+            - --coordinator-url=https://runnel-coordinator.runnel-system.svc:8045
+            - --token-file=/var/run/runnel-query/coordinator-token
+            - --ca-file=/var/run/runnel-query/ca/ca.crt
+            - --cache-dir=/var/cache/runnel-history
+            - --memory-limit=512MB
+          volumeMounts:
+            - name: query
+              mountPath: /var/run/runnel-query
+              readOnly: true
+            - name: history-cache
+              mountPath: /var/cache/runnel-history
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # DuckDB keeps the JSON not compacted yet in memory and spills
+          # past --memory-limit into the cache.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 1Gi

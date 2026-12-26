@@ -1,0 +1,40 @@
+# The embedding example: a source of 20 000 text records, an embedding step
+# that runs as up to 8 replica pods in worker mode, and a sink.
+#
+#   source (model -gen) → embed (model, parallel) → sink (cat)
+#
+# Replace the image with yours (see README.md: the model program is
+# examples/embed/model). Every node is declared inline, so the operator
+# needs no image descriptor. test/kind/embed_test.go runs this file as it
+# is, with only the image, maxReplicas and the record count changed.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata:
+  name: embed
+spec:
+  nodes:
+    - id: source
+      image: registry.example.com/runnel-embed-model:dev
+      command: ["model", "-gen", "20000", "-text-bytes", "512"]
+      recovery: replay              # it writes the same records on every run
+      outputs: [{name: output, mediaType: application/x-ndjson}]
+    - id: embed
+      image: registry.example.com/runnel-embed-model:dev
+      command: ["model", "-load", "5s", "-per-record", "20ms", "-dim", "64"]
+      input: {mediaType: application/x-ndjson}
+      outputs: [{name: output, mediaType: application/x-ndjson}]
+      parallel:
+        maxReplicas: 8
+        process: worker             # one long-lived process per pod: load once
+        announcesReady: true        # the SDK worker says ready after loading: a failed load counts against the node
+        batchBytes: 64Ki            # about 120 records, about 2.4 s of model time
+        drainSeconds: 60            # a replica told to stop finishes its batch
+    - id: sink
+      image: busybox:1.36
+      command: ["cat"]
+      recovery: replay
+      input: {mediaType: application/x-ndjson}
+      outputs: [{name: output, mediaType: application/x-ndjson}]
+  edges:
+    - {from: source, to: embed}
+    - {from: embed, to: sink}

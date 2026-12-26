@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runnel-operator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-operator
+    app.kubernetes.io/part-of: runnel
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runnel-operator
+        app.kubernetes.io/part-of: runnel
+      # Prometheus' usual pod discovery; the endpoint is plain HTTP, and the
+      # NetworkPolicy admits only namespaces labelled runnel.stream/scrape=enabled.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: runnel-operator
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: runnel-operator:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --shim-image=runnel-shim:dev
+            - --coordinator-addr=runnel-coordinator.runnel-system.svc:8044
+            - --coordinator-url=https://runnel-coordinator.runnel-system.svc:8045
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: health
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: coordinator-token
+              mountPath: /var/run/secrets/runnel
+              readOnly: true
+      volumes:
+        # The token the operator presents to the coordinator's API.
+        - name: coordinator-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: runnel-coordinator
+                  path: token
+                  expirationSeconds: 3600

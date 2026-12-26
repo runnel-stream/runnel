@@ -1,0 +1,319 @@
+import json
+
+LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Runnel</a>
+    <button class="burger" type="button" aria-label="Menu" aria-expanded="false">Menu</button>
+    <nav class="nav" aria-label="Main">
+      <a href="/agents">Agents</a>
+      <a href="/security">Your data</a>
+      <a href="/rills">Rills</a>
+      <a class="cta" href="/#access">Get early access</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+{{ page.content }}
+</main>
+<footer class="foot">
+  <div class="wrap footgrid">
+    <div>
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>Runnel</a>
+      <p class="dim">A pipeline engine for Kubernetes that an AI agent can operate. Alpha.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/agents">Agents</a>
+      <a href="/security">Your data</a>
+      <a href="/rills">Rills</a>
+      <a href="/llms.txt">llms.txt</a>
+    </nav>
+  </div>
+</footer>'''
+
+LAYOUT_CSS = ''':root{--bg:#0b0d10;--panel:#12161b;--line:#222a33;--text:#e6e9ee;--dim:#9aa4b2;--acc:#5ad1c0;--acc2:#f2b84b;--bad:#e07a6e;
+--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:var(--panel);padding:8px 12px;z-index:9}
+.top{position:sticky;top:0;z-index:5;background:rgba(11,13,16,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar{display:flex;align-items:center;justify-content:space-between;height:60px}
+.brand{display:inline-flex;align-items:center;gap:10px;color:var(--text);font-weight:650;letter-spacing:.01em}
+.brand:hover{text-decoration:none}
+.mark{width:18px;height:18px;border-radius:4px;background:linear-gradient(135deg,var(--acc),#2a7f8f);box-shadow:inset 0 -6px 0 rgba(0,0,0,.25)}
+.nav{display:flex;align-items:center;gap:26px}.nav a{color:var(--dim);font-size:15px}.nav a:hover,.nav a.on{color:var(--text);text-decoration:none}
+.nav a.cta,.btn{display:inline-block;background:var(--acc);color:#06201c;font-weight:650;padding:9px 16px;border-radius:8px;border:0;font:inherit;font-weight:650;cursor:pointer}
+.nav a.cta:hover,.btn:hover{filter:brightness(1.08);text-decoration:none;color:#06201c}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}.btn.ghost:hover{border-color:var(--dim);color:var(--text)}
+.burger{display:none;background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit}
+h1{font-size:clamp(34px,5.4vw,58px);line-height:1.06;letter-spacing:-.025em;margin:0 0 18px;font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.2;letter-spacing:-.015em;margin:0 0 12px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 14px}.dim{color:var(--dim)}.lead{font-size:19px;color:var(--dim);max-width:640px}
+.kicker{font:600 12px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--acc);margin:0 0 16px}
+section{padding:76px 0;border-bottom:1px solid var(--line)}section.tight{padding:56px 0}
+.hero{padding:92px 0 76px}.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:30px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:30px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px}
+.card p:last-child{margin:0}.card .fact{font:500 13px/1.5 var(--mono);color:var(--acc2);margin-top:12px}
+pre{margin:0;background:#080a0c;border:1px solid var(--line);border-radius:12px;padding:18px;overflow:auto;font:13px/1.6 var(--mono);color:#cfd6df}
+code{font-family:var(--mono);font-size:.92em;background:#161b21;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+pre code{background:none;border:0;padding:0}
+.k{color:var(--acc)}.c{color:#6b7684}.s{color:var(--acc2)}
+.chat{display:flex;flex-direction:column;gap:10px}.msg{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel);font-size:14.5px}
+.msg b{display:block;font:600 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+.msg.tool{font:12.5px/1.55 var(--mono);color:#b9c3cf;background:#080a0c}
+table{width:100%;border-collapse:collapse;font-size:14.5px;margin-top:26px}
+th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 12px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+td.y{color:var(--acc)}td.n{color:var(--dim)}td.us{background:rgba(90,209,192,.05)}
+.tablewrap{overflow-x:auto}
+ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:9px 0 9px 22px;position:relative;border-bottom:1px solid var(--line)}
+ul.plain li:before{content:"";position:absolute;left:2px;top:19px;width:8px;height:2px;background:var(--acc)}
+ul.plain.no li:before{background:var(--bad)}
+.pill{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
+.note{border-left:2px solid var(--acc2);padding:4px 0 4px 16px;color:var(--dim);max-width:720px}
+form.access{display:grid;gap:14px;max-width:520px}form.access label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
+form.access input,form.access textarea{width:100%;background:#080a0c;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:11px 12px;font:inherit}
+form.access textarea{min-height:96px;resize:vertical}form.access input:focus,form.access textarea:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:transparent}
+.foot{padding:44px 0 60px}.footgrid{display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap}
+.foot nav{display:flex;gap:22px;flex-wrap:wrap}.foot nav a{color:var(--dim)}.foot p{max-width:360px;margin-top:12px;font-size:14.5px}
+@media (max-width:820px){.grid3,.grid2{grid-template-columns:1fr}section{padding:56px 0}.hero{padding:60px 0 52px}
+.burger{display:block}.nav{display:none;position:absolute;left:0;right:0;top:60px;background:var(--bg);border-bottom:1px solid var(--line);flex-direction:column;align-items:flex-start;padding:16px 24px;gap:16px}.nav.open{display:flex}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}'''
+
+LAYOUT_JS = '''(function(){
+  var b=document.querySelector('.burger'),n=document.querySelector('.nav');
+  if(b&&n){b.addEventListener('click',function(){var o=n.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});}
+  var p=location.pathname.replace(/\\/$/,'')||'/';
+  document.querySelectorAll('.nav a').forEach(function(a){var h=a.getAttribute('href');if(h===p){a.classList.add('on');a.setAttribute('aria-current','page');}});
+})();'''
+
+HOME = '''<section class="hero"><div class="wrap">
+  <p class="kicker">Cloud-agnostic pipeline engine &middot; alpha</p>
+  <h1>The pipeline engine your AI agent can operate.<br>On any cloud, or your laptop.</h1>
+  <p class="lead">Runnel runs data and GPU pipelines as plain containers on any Kubernetes: any cloud, your own servers, or your laptop. An agent builds, runs and debugs them through 44 built-in tools. Your data never leaves your cloud account.</p>
+  <div class="row"><a class="btn" href="#access">Get early access</a><a class="btn ghost" href="/agents">See what an agent can do</a></div>
+  <pre style="max-width:720px;margin-top:28px;font-size:15px;padding:22px 24px"><code><span class="c"># all you need is Docker</span>
+brew install runnel-stream/tap/runnel
+runnel up</code></pre>
+  <p class="note" style="margin-top:10px;max-width:none">No cluster yet? The CLI creates a small one on your machine. <code style="white-space:nowrap">runnel install</code> uses a cluster of your own.</p>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker">Why it exists</p>
+  <h2>Three things other engines do not combine</h2>
+  <div class="grid3">
+    <div class="card"><h3>Agent-first</h3><p class="dim">A built-in MCP server. An agent creates projects, writes pipelines, installs nodes, starts runs, reads logs and traces, and queries run history in SQL. No screen needed.</p><p class="fact">44 tools &middot; waits built in &middot; no secrets pass through</p></div>
+    <div class="card"><h3>Your cluster, your bucket</h3><p class="dim">The engine is yours to install. Records flow between your pods and your object storage. Nothing about your data is sent to us, because there is nowhere of ours for it to go.</p><p class="fact">Any Kubernetes &middot; GCS and S3 &middot; no vendor control plane</p></div>
+    <div class="card"><h3>Any container, on spot machines</h3><p class="dim">A node is any image that reads stdin and writes stdout. No SDK, no DAG code. Nodes recover when a machine is taken away, so cheap spot capacity is usable.</p><p class="fact">GPU training resumed 31 s after its pod was deleted</p></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker">How it looks</p>
+  <h2>A pipeline is a short YAML file. Or one sentence to an agent.</h2>
+  <div class="grid2">
+    <pre><code><span class="k">kind</span>: Pipeline
+<span class="k">metadata</span>: {name: train}
+<span class="k">spec</span>:
+  <span class="k">nodes</span>:
+    - <span class="k">id</span>: start
+      <span class="k">rill</span>: inline@0.1.1
+      <span class="k">config</span>: {value: go}
+    - <span class="k">id</span>: train
+      <span class="k">rill</span>: pytorch@0.1.0
+      <span class="k">nodeClass</span>: gpu-t4-spot
+      <span class="k">config</span>:
+        <span class="k">packages</span>: [tqdm]
+        <span class="k">checkpoint</span>:
+          <span class="k">url</span>: <span class="s">"gs://my-bucket/ckpt/&#123;&#123;$.job&#125;&#125;/"</span>
+        <span class="k">code</span>: |
+          <span class="c"># your training loop</span>
+  <span class="k">edges</span>:
+    - {from: start, to: train}</code></pre>
+    <div class="chat">
+      <div class="msg"><b>You</b>Train the small model on a spot GPU and keep checkpoints in our bucket.</div>
+      <div class="msg tool">list_rills &rarr; pytorch@0.1.0<br>list_node_classes &rarr; gpu-t4-spot<br>apply_pipeline &rarr; valid<br>start_run &rarr; train-1798063086<br>wait_for_run &rarr; running<br>run_logs &rarr; "cuda True Tesla T4"</div>
+      <div class="msg"><b>Agent</b>Running on a T4. First checkpoint is in the bucket. The node was replaced once and picked up from step 231.</div>
+    </div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker">Rills</p>
+  <h2><span data-rill-count>Ready-made</span> nodes, installed once, used by name</h2>
+  <p class="lead">A rill is a container with a typed config form. Sources, transforms and sinks for files, buckets, SQL, HTTP, Python, JavaScript and PyTorch.</p>
+  <div class="grid3" data-rills data-limit="6"></div>
+  <div class="row"><a class="btn ghost" href="/rills">All rills</a></div>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker">Honest comparison</p>
+  <h2>Where Runnel is ahead, and where it is not</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>Runnel</th><th>Airflow</th><th>Dagster</th><th>Argo Workflows</th><th>Modal</th></tr></thead>
+    <tbody>
+      <tr><td>Agent can operate it end to end, built in</td><td class="y us">Yes, 44 tools</td><td class="n">Add-ons</td><td class="n">Add-ons</td><td class="n">No</td><td class="n">Partly</td></tr>
+      <tr><td>Data stays in your own cloud account</td><td class="y us">Yes</td><td class="y">Self-hosted</td><td class="y">Self-hosted</td><td class="y">Yes</td><td class="n">No, hosted</td></tr>
+      <tr><td>Any language, no SDK in your code</td><td class="y us">Yes</td><td class="n">Python</td><td class="n">Python</td><td class="y">Yes</td><td class="n">Python</td></tr>
+      <tr><td>Streams records between steps</td><td class="y us">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Files</td><td class="n">No</td></tr>
+      <tr><td>Survives losing a spot machine mid-step</td><td class="y us">Yes, tested</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="y">Yes</td></tr>
+      <tr><td>Short-lived cloud credentials per node</td><td class="y us">Yes</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="y">Managed</td></tr>
+      <tr><td>Ready-made integrations</td><td class="n us">35</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
+      <tr><td>Years in production, large community</td><td class="n us">No</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
+      <tr><td>Cloud-agnostic</td><td class="y us">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No, hosted</td></tr>
+      <tr><td>Try it on a laptop with only Docker</td><td class="y us">Yes, one command</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Needs a cluster</td><td class="n">Hosted</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note" style="margin-top:22px">Other tools change quickly; check their current docs before deciding. If you need hundreds of connectors or asset lineage today, pick one of them.</p>
+</div></section>
+
+<section class="tight"><div class="wrap">
+  <p class="kicker">Status</p>
+  <h2>Early, and said plainly</h2>
+  <div class="grid2">
+    <ul class="plain"><li>In production on Google Cloud; built for any Kubernetes.</li><li>One command sets it up on a laptop with Docker.</li><li>Tested recovery from pod and node loss.</li><li>GPU training with checkpoints proven on a spot T4.</li><li>Run history, logs, traces and cost per project.</li></ul>
+    <ul class="plain no"><li>Alpha. Built by one person.</li><li>The source is not public yet.</li><li>No hosted version where we run it for you.</li></ul>
+  </div>
+</div></section>
+
+<section id="access"><div class="wrap">
+  <p class="kicker">Early access</p>
+  <h2>Tell us what you would run</h2>
+  <p class="lead" style="margin-bottom:26px">We are looking for a few teams with real pipelines and their own cluster.</p>
+  <form class="access" method="post" action="{{ form.early_access.action }}">
+    <div><label for="f-email">Work email *</label><input id="f-email" name="email" type="email" maxlength="200" required autocomplete="email"></div>
+    <div><label for="f-name">Name *</label><input id="f-name" name="name" type="text" maxlength="200" required autocomplete="name"></div>
+    <div><label for="f-usecase">What would you run on Runnel?</label><textarea id="f-usecase" name="usecase" maxlength="2000"></textarea></div>
+    <div><button class="btn" type="submit">Send</button></div>
+  </form>
+</div></section>'''
+
+RILLS_JS = '''(function(){
+  var raw={{ setting.rills }};
+  function flat(x){if(Array.isArray(x)){var o={};x.forEach(function(f){o[f.name]=f.value;});return o;}return x||{};}
+  var rills=(Array.isArray(raw)?raw:[]).map(flat);
+  var order={source:0,transform:1,sink:2};
+  function el(t,c,txt){var e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e;}
+  function card(r){
+    var c=el('div','card');var top=el('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px';
+    top.appendChild(el('h3',null,r.title||r.name));top.appendChild(el('span','pill',r.category||''));c.appendChild(top);
+    c.appendChild(el('p','dim',r.description||''));
+    var f=el('p','fact',r.name+'@'+r.version+(r.cloud?'  \\u00b7  '+r.cloud.split(',').join(' + '):''));c.appendChild(f);return c;
+  }
+  document.querySelectorAll('[data-rill-count]').forEach(function(n){if(rills.length)n.textContent=rills.length+' ready-made';});
+  document.querySelectorAll('[data-rills]').forEach(function(box){
+    var cat=box.getAttribute('data-category'),lim=parseInt(box.getAttribute('data-limit')||'0',10),pick=box.getAttribute('data-pick');
+    var list=rills.slice();
+    if(cat)list=list.filter(function(r){return r.category===cat;});
+    if(pick){var names=pick.split(',');list=names.map(function(n){return rills.filter(function(r){return r.name===n;})[0];}).filter(Boolean);}
+    else list.sort(function(a,b){return (order[a.category]-order[b.category])||a.name.localeCompare(b.name);});
+    if(lim&&!pick)list=list.slice(0,lim);
+    list.forEach(function(r){box.appendChild(card(r));});
+    if(!list.length)box.appendChild(el('p','dim','The catalogue could not be loaded.'));
+  });
+})();'''
+
+AGENTS = '''<section class="hero"><div class="wrap">
+  <p class="kicker">Agent-first</p>
+  <h1>Built to be driven by an agent, not adapted for one</h1>
+  <p class="lead">Every Runnel installation serves an MCP endpoint. Connect Claude or any MCP client and it can do what an operator does, with the same limits a person has.</p>
+</div></section>
+<section><div class="wrap">
+  <h2>What an agent can do</h2>
+  <div class="grid3">
+    <div class="card"><h3>Build</h3><p class="dim">Create projects and environments, write pipelines, queues and schedules, pick machine classes.</p><p class="fact">create_project &middot; apply_pipeline &middot; apply_queue &middot; apply_schedule &middot; list_node_classes</p></div>
+    <div class="card"><h3>Find and install nodes</h3><p class="dim">Scan a registry, read a rill's docs and config schema, install a version pinned to its digest.</p><p class="fact">scan_registry &middot; get_rill &middot; install_rill &middot; list_rills</p></div>
+    <div class="card"><h3>Run</h3><p class="dim">Start and stop runs, push work items, wait without polling loops of its own.</p><p class="fact">start_run &middot; stop_run &middot; push_items &middot; wait_for_run</p></div>
+    <div class="card"><h3>Debug</h3><p class="dim">Read a node's log, its memory and CPU, its trace, and the records it wrote.</p><p class="fact">run_logs &middot; run_samples &middot; run_spans &middot; read_stream</p></div>
+    <div class="card"><h3>Ask history</h3><p class="dim">Every run is kept after its pods are gone. Read-only SQL answers questions across all of them.</p><p class="fact">query_history &middot; list_runs &middot; run_stats</p></div>
+    <div class="card"><h3>Get alerted</h3><p class="dim">Webhooks tell a person or another agent when a run fails.</p><p class="fact">apply_notifier &middot; list_notifiers</p></div>
+  </div>
+</div></section>
+<section><div class="wrap">
+  <h2>What an agent cannot do, on purpose</h2>
+  <div class="grid2">
+    <ul class="plain no"><li>Create or read secrets. A person sets those in the console.</li><li>Set cloud credentials or registry passwords.</li><li>Reach outside its projects.</li><li>Give a pipeline a service account of its choosing.</li></ul>
+    <div><p class="dim">A pipeline names a credential; it never holds a key. The engine mints short-lived cloud credentials for each node at run time, narrowed to what that node declared it needs.</p><p class="dim">Rill docs and config schemas are written to be read by a model: one page each, exact field names, no marketing.</p></div>
+  </div>
+</div></section>
+<section><div class="wrap">
+  <h2>A real session</h2>
+  <p class="lead" style="margin-bottom:26px">The calls behind our first GPU training run, in order.</p>
+  <pre><code>install_rill   {registry: starter, repository: pytorch, tag: 0.1.0}
+apply_pipeline {project: demo, environment: dev, pipeline: {...}}   <span class="c">&rarr; valid: true</span>
+start_run      {pipeline: pytorch-smoke, params: {job: smoke-1}}    <span class="c">&rarr; pytorch-smoke-1798063086</span>
+wait_for_run   {run: pytorch-smoke-1798063086}                      <span class="c">&rarr; running</span>
+run_logs       {node: train}                                        <span class="c">&rarr; "cuda True Tesla T4"</span>
+<span class="c"># the node's pod is deleted on purpose</span>
+run_logs       {node: train}                                        <span class="c">&rarr; "starting at step 231 on cuda"</span>
+wait_for_run   {run: pytorch-smoke-1798063086}                      <span class="c">&rarr; succeeded</span></code></pre>
+  <div class="row"><a class="btn" href="/#access">Get early access</a></div>
+</div></section>'''
+
+SECURITY = '''<section class="hero"><div class="wrap">
+  <p class="kicker">Your data</p>
+  <h1>It runs where your data already is</h1>
+  <p class="lead">Runnel is software you install in your own Kubernetes cluster. There is no Runnel cloud that your records pass through.</p>
+</div></section>
+<section><div class="wrap">
+  <h2>Where things live</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>What</th><th>Where it is</th><th>Who can read it</th></tr></thead>
+    <tbody>
+      <tr><td>Records flowing between nodes</td><td>Your pods and your bucket</td><td>Your cluster</td></tr>
+      <tr><td>Checkpoints and outputs</td><td>Your bucket (GCS or S3)</td><td>Whoever you grant</td></tr>
+      <tr><td>Run history, logs, traces</td><td>Your bucket</td><td>Your console and your agents</td></tr>
+      <tr><td>Secrets and cloud credentials</td><td>Your cluster's Secrets</td><td>The engine, per node, short-lived</td></tr>
+      <tr><td>Container images</td><td>Your registry, or public ones you choose</td><td>Your cluster</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+<section><div class="wrap">
+  <h2>How access is kept narrow</h2>
+  <div class="grid3">
+    <div class="card"><h3>No keys in pipelines</h3><p class="dim">A node declares what it needs. A broker mints a short-lived credential for that node only. Nothing long-lived is mounted.</p></div>
+    <div class="card"><h3>Projects are walls</h3><p class="dim">Each environment is a namespace with its own network policy and admission rules. A credential works only in the projects it was granted to.</p></div>
+    <div class="card"><h3>A node can refuse</h3><p class="dim">A node can opt out of a project's default credential and run with none. Then nothing is minted for it at all.</p></div>
+  </div>
+</div></section>
+<section><div class="wrap">
+  <h2>What we do not claim</h2>
+  <ul class="plain no" style="max-width:720px"><li>No security audit by a third party yet.</li><li>No compliance certificates.</li><li>If you use the optional hosted console, it connects to your cluster's own console. Ask us exactly what it can see before you turn it on.</li></ul>
+  <div class="row"><a class="btn" href="/#access">Talk to us</a></div>
+</div></section>'''
+
+RILLS = '''<section class="hero"><div class="wrap">
+  <p class="kicker">Rills</p>
+  <h1><span data-rill-count>Ready-made</span> nodes</h1>
+  <p class="lead">Install a rill once and every pipeline can name it. Each one is a small container with a typed config, built for both processor architectures where it can be.</p>
+</div></section>
+<section><div class="wrap"><h2>Sources</h2><p class="dim">Start a stream.</p><div class="grid3" data-rills data-category="source"></div></div></section>
+<section><div class="wrap"><h2>Transforms</h2><p class="dim">Read records, write records.</p><div class="grid3" data-rills data-category="transform"></div></div></section>
+<section><div class="wrap"><h2>Sinks</h2><p class="dim">End a stream.</p><div class="grid3" data-rills data-category="sink"></div></div></section>
+<section class="tight"><div class="wrap">
+  <h2>Need one that is not here?</h2>
+  <p class="lead">Any container that reads stdin and writes stdout is a node already. Add a small descriptor and it becomes a rill with a config form.</p>
+  <div class="row"><a class="btn" href="/#access">Get early access</a></div>
+</div></section>'''
+
+def page(path, html, title, desc, js=""):
+    return {"path": path, "layout": "main", "html": html, "css": "", "js": js, "seo": {"title": title, "description": desc}}
+
+bundle = {
+  "layouts": {"main": {"html": LAYOUT_HTML, "css": LAYOUT_CSS, "js": LAYOUT_JS}},
+  "pages": [
+    page("/", HOME, "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 44 built-in MCP tools. Your data stays in your cloud account.", RILLS_JS),
+    page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
+    page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
+    page("/rills", RILLS, "Rills: ready-made pipeline nodes | Runnel", "The catalogue of ready-made Runnel nodes: buckets, SQL, HTTP, Python, JavaScript, PyTorch and more.", RILLS_JS),
+  ],
+  "publish": True,
+  "note": "First build of the Runnel marketing site",
+}
+json.dump(bundle, open("bundle.json", "w"))
+print(len(json.dumps(bundle)), [ (p["path"], len(p["html"])) for p in bundle["pages"]])

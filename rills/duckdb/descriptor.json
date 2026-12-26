@@ -1,0 +1,68 @@
+{
+  "name": "duckdb",
+  "version": "0.1.1",
+  "category": "source",
+  "title": "DuckDB",
+  "description": "Runs a DuckDB SQL query over local, S3 or GCS files and writes the result as NDJSON or CSV.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "name": "GCS read",
+      "optional": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_only"
+      ]
+    },
+    {
+      "kind": "aws",
+      "name": "S3 read",
+      "optional": true,
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "docs": "# duckdb\n\nRuns one [DuckDB](https://duckdb.org) SQL query and writes its result,\none row per line: NDJSON objects (column names as keys, in column order)\nor CSV with a header.\n\n```json\n{\"sql\": \"SELECT region, count(*) AS n FROM read_parquet('s3://my-bucket/events/*.parquet') GROUP BY region\",\n \"format\": \"ndjson\"}\n```\n\nThe query reads what DuckDB reads: Parquet, CSV and JSON files, local or\non S3 (`s3://`) and Google Cloud Storage (`gs://`, `gcs://`). Several\nstatements may be given, separated by `;`: the last one's result is\nwritten.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `sql` | string | required |\n| `format` | `ndjson` or `csv` | default `ndjson` |\n| `region` | string | the S3 region; default `AWS_REGION`, `AWS_DEFAULT_REGION`, else DuckDB's (`us-east-1`) |\n\nIn NDJSON, dates are `YYYY-MM-DD`, timestamps RFC 3339, decimals and\nhuge integers exact numbers, UUIDs text, blobs base64, NaN and infinities\nstrings. In CSV, NULL is empty and lists, structs and maps are compact\nJSON.\n\n## Credentials\n\nBoth are optional; give the node the ones its query needs.\n\n- `aws`: S3. The rill reads the node's AWS session from the shim and\n  makes the DuckDB secret `runnel_aws` (`TYPE s3` with key, secret and\n  session token). The credential's session policy allows `s3:GetObject`\n  and `s3:ListBucket`.\n- `gcp`: GCS. The rill reads the node's access token (read-only storage\n  scope) and makes the secret `runnel_gcp` (`TYPE gcs` with a bearer\n  token).\n\nEach secret is made before the query and replaced before its credential\nexpires (AWS: 5 minutes before; GCP: the token file is read again every\nminute). A replaced secret serves the statements that start after it: a\nstatement already running may keep the credential it started with, so\neach statement must finish within the credential's lifetime (about 55\nminutes for AWS, about 1 hour for GCP). Do not create secrets of your own\nnamed `runnel_aws` or `runnel_gcp`. Failures are logged as\n`credential <kind>: <reason>`, never with values.\n\nThe SQL can read the node's own credentials (environment, token files):\nwhoever writes it can see them.\n\nThe httpfs extension is part of the image; DuckDB downloads no extension\nat run time, so only the extensions built into DuckDB and httpfs can be\nused.\n\nDuckDB's settings are locked before the query runs: the SQL cannot `SET`\nthem (give `region` in the config for S3).\n\nThe node is replayed after a failure: the data read must not change\nwhile the Run runs.\n\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sql"
+    ],
+    "properties": {
+      "sql": {
+        "title": "SQL",
+        "description": "The DuckDB query; several statements may be separated by ;, and the last one's result is written.",
+        "type": "string",
+        "minLength": 1,
+        "x-lang": "sql"
+      },
+      "format": {
+        "title": "Format",
+        "description": "How rows are written: NDJSON objects (column names as keys) or CSV with a header.",
+        "enum": [
+          "ndjson",
+          "csv"
+        ],
+        "default": "ndjson",
+        "x-enumTitles": [
+          "NDJSON",
+          "CSV"
+        ]
+      },
+      "region": {
+        "title": "S3 region",
+        "description": "The region of S3 reads; absent: AWS_REGION, AWS_DEFAULT_REGION, else DuckDB's us-east-1.",
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

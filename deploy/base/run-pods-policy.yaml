@@ -1,0 +1,123 @@
+# Only runnel-operator makes and changes pods of Runs in environment
+# namespaces (labelled runnel.stream/environment=enabled). The credential
+# broker and the coordinator take a pod's Run from its controller
+# reference to the Run and its label runnel.stream/run-uid, and a pod of a
+# Run holds tokens of audiences runnel-coordinator and runnel-broker: a pod
+# made, or changed, by anyone else could claim a Run's identity, or run
+# other code with it. The broker and the coordinator check more than that
+# (the Run's uid, its node, its frozen choices); this policy keeps the
+# claim and the code to the operator.
+#
+# A pod is marked when it has an owner reference to a Run of
+# runnel.stream or the label runnel.stream/run-uid. For every request but
+# the operator's:
+# 1. Creating a marked pod is refused.
+# 2. Updating a pod is refused when it adds or changes an owner reference
+#    to a Run, or adds the label runnel.stream/run-uid to an unmarked pod.
+# 3. Updating a marked pod is refused when it changes (adds, removes or
+#    alters) any runnel.stream/* label, or the image of any container or
+#    init container (Kubernetes lets an update change a container's
+#    image). Removing owner references alone is admitted, whoever asks:
+#    the garbage collector does so when it orphans a pod, and a pod
+#    without its Run's controller reference is refused by the broker and
+#    the coordinator.
+# 4. Adding ephemeral containers to a marked pod (pods/ephemeralcontainers,
+#    `kubectl debug`) is refused: they would run in the pod with its
+#    tokens.
+# pods/exec into a marked pod is not an object write and is not matched:
+# whoever may exec into a pod of a Run can read its tokens (see
+# ../README.md, "Credential broker"). Status, binding, eviction and
+# deletion are not matched.
+#
+# The username names runnel-system; an overlay that moves the operator
+# must patch it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: runnel-run-pods
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods, pods/ephemeralcontainers]
+        operations: [CREATE, UPDATE]
+    namespaceSelector:
+      matchLabels:
+        runnel.stream/environment: enabled
+  matchConditions:
+    - name: not-operator
+      expression: request.userInfo.username != 'system:serviceaccount:runnel-system:runnel-operator'
+  variables:
+    - name: runRefs
+      expression: >-
+        object.metadata.?ownerReferences.orValue([]).filter(r,
+        r.apiVersion.startsWith('runnel.stream/') && r.kind == 'Run')
+    - name: oldRunRefs
+      expression: >-
+        request.operation == 'UPDATE' ?
+        oldObject.metadata.?ownerReferences.orValue([]).filter(r,
+        r.apiVersion.startsWith('runnel.stream/') && r.kind == 'Run') : []
+    - name: hasRunUID
+      expression: object.metadata.?labels[?'runnel.stream/run-uid'].hasValue()
+    - name: oldMarked
+      expression: >-
+        request.operation == 'UPDATE' && (size(variables.oldRunRefs) > 0 ||
+        oldObject.metadata.?labels[?'runnel.stream/run-uid'].hasValue())
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: oldLabels
+      expression: "request.operation == 'UPDATE' ? oldObject.metadata.?labels.orValue({}) : {}"
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        object.spec.?initContainers.orValue([]).map(c, c.image)
+    - name: oldImages
+      expression: >-
+        request.operation == 'UPDATE' ?
+        oldObject.spec.containers.map(c, c.image) +
+        oldObject.spec.?initContainers.orValue([]).map(c, c.image) : []
+  validations:
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (size(variables.runRefs) == 0 && !variables.hasRunUID)
+      message: >-
+        only runnel-operator may create a pod with an owner reference to a
+        Run or the label runnel.stream/run-uid
+    - expression: >-
+        request.operation != 'UPDATE' ||
+        (variables.runRefs.all(r, variables.oldRunRefs.exists(o,
+        o.apiVersion == r.apiVersion && o.name == r.name && o.uid == r.uid &&
+        o.?controller.orValue(false) == r.?controller.orValue(false))) &&
+        (variables.oldMarked || !variables.hasRunUID))
+      message: >-
+        only runnel-operator may give a pod an owner reference to a Run or
+        the label runnel.stream/run-uid, or change its owner reference to a
+        Run
+    - expression: >-
+        !variables.oldMarked ||
+        (variables.labels.all(k, !k.startsWith('runnel.stream/') ||
+        (k in variables.oldLabels && variables.oldLabels[k] == variables.labels[k])) &&
+        variables.oldLabels.all(k, !k.startsWith('runnel.stream/') || k in variables.labels))
+      message: >-
+        only runnel-operator may change the runnel.stream/* labels of a pod
+        of a Run
+    - expression: "!variables.oldMarked || variables.images == variables.oldImages"
+      message: >-
+        only runnel-operator may change the images of a pod of a Run
+    - expression: "request.?subResource.orValue('') != 'ephemeralcontainers' || !variables.oldMarked"
+      message: >-
+        only runnel-operator may add ephemeral containers to a pod of a Run
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: runnel-run-pods
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  policyName: runnel-run-pods
+  validationActions: [Deny]

@@ -1,0 +1,49 @@
+{
+  "name": "gcs-list",
+  "version": "0.1.2",
+  "category": "source",
+  "title": "GCS list",
+  "description": "Writes one JSON row per Google Cloud Storage object under a prefix.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_only"
+      ]
+    }
+  ],
+  "recovery": "atomic",
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# gcs-list\n\nLists a Google Cloud Storage bucket and writes one JSON row per object, in\nname order:\n\n```json\n{\"bucket\":\"my-data\",\"name\":\"in/a.csv\",\"url\":\"gs://my-data/in/a.csv\",\"size\":1024,\"contentType\":\"text/csv\",\"updated\":\"2026-12-10T12:00:00Z\",\"generation\":1765368000000000}\n```\n\nWith a `delimiter` (usually `/`), objects deeper than the prefix are\nlisted once per common prefix instead:\n`{\"bucket\":\"my-data\",\"prefix\":\"in/2026/\",\"url\":\"gs://my-data/in/2026/\"}`.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `bucket` | string | required |\n| `prefix` | string | only names starting with it |\n| `delimiter` | string | group names by it after the prefix |\n\nA missing bucket fails the node (exit 1). Credentials come from the\nnode's `gcp` credential (read-only storage scope).\n\nThe node is `atomic`: a listing can change between attempts, so its rows\nare passed on once it has listed everything.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "bucket"
+    ],
+    "properties": {
+      "bucket": {
+        "title": "Bucket",
+        "description": "The Google Cloud Storage bucket to list.",
+        "type": "string",
+        "minLength": 3
+      },
+      "prefix": {
+        "title": "Prefix",
+        "description": "List only object names that start with it; absent: the whole bucket.",
+        "type": "string"
+      },
+      "delimiter": {
+        "title": "Delimiter",
+        "description": "Group names by it after the prefix (usually /): deeper objects are listed once per common prefix.",
+        "type": "string"
+      }
+    }
+  }
+}

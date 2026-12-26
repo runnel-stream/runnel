@@ -1,0 +1,83 @@
+{
+  "name": "js",
+  "version": "0.2.0",
+  "category": "transform",
+  "title": "JavaScript",
+  "description": "Runs a JavaScript function over each row, or over batches of lines.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "name": "GCS read and write",
+      "optional": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ]
+    },
+    {
+      "kind": "aws",
+      "name": "S3 read and write",
+      "optional": true,
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:ListBucket",
+          "s3:AbortMultipartUpload"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "input": {},
+  "docs": "# js\n\nRuns JavaScript (goja: ES5.1 and most of ES6, strict mode) over the input.\nThe code defines one of two functions:\n\n- `transform(row)` is called for each line. `row` is the line parsed as\n  JSON, or the line as a string when it is not JSON.\n- `process(lines)` is called with arrays of lines (strings, without the\n  line end), as they arrive: up to 1000 at a time, and whatever has\n  arrived when the input pauses.\n\nWhat the function returns is written: `null` or `undefined` writes\nnothing (the row is dropped), an array writes each item as a row, a string\nis written as it is (one with `\\n` in it becomes several lines), anything\nelse as compact JSON. To write an array as one row, return `[[...]]`.\n\nThe function must not be `async` and must not return a promise, or an\narray with one: the node fails with `returned a promise; the function must\nnot be async`. A promise deeper in the result fails it with `a promise in\nthe result; the function must not be async`. (0.1.1 wrote `{}` for both.)\nThe code's own `JSON.stringify` of a promise throws too, where it used to\ngive `{}`.\nBelow the top, an object that only looks like a promise, `{then: …}`, is\ndata. A promise the code makes and\nleaves rejected, with nothing to handle it, fails the node too.\n\n```js\nfunction transform(row) {\n  if (row.amount < 0) return null;\n  row.cents = Math.round(row.amount * 100);\n  return row;\n}\n```\n\n```js\nvar seen = 0;\nfunction process(lines) {\n  seen += lines.length;\n  return lines.map(function (l) { return l.toUpperCase(); });\n}\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `code` | JavaScript | defines `transform(row)` or `process(lines)` |\n| `timeoutMs` | integer | the time one call may take, and the code's top level once at start; default 1000, at most 600000 |\n| `region` | string | the region of the `s3://` buckets; default `AWS_REGION`, else `AWS_DEFAULT_REGION`; without any of the three the first S3 call throws |\n| `maxReadBytes` | integer | the largest object `storage.read` takes; default 16777216 (16 MiB), at most 1073741824 |\n| `maxListItems` | integer | the most objects `storage.list` returns; default 10000, at most 1000000 |\n\nThe code runs once at start, in one VM: globals it sets stay set across\ncalls. A call that throws or runs past `timeoutMs` fails the node (exit 1)\nwith the line number; so does code that does not compile. Numbers are\n64-bit floats: an integer above 2^53 in `row` loses precision.\n\nRows are passed on as soon as the code has seen everything its input has\nwritten so far, so a slow input is not held back.\n\nThe node is replayed by default after a failure, which needs the same\noutput for the same input: code that uses the time or random numbers\nshould set the node's `recovery` to `atomic`.\n\n## Cloud storage\n\nThe global `storage` reads and writes Google Cloud Storage (`gs://`) and\nAmazon S3 (`s3://`) objects:\n\n| Call | Result |\n|---|---|\n| `storage.read(url)` | the object's content as a string (UTF-8) |\n| `storage.write(url, text, {contentType})` | writes the string as one object; returns nothing. Without `contentType` it is detected from the text |\n| `storage.list(url)` | an array of `{url, size, updated}` for the objects under the prefix, in key order |\n\n```js\nfunction transform(row) {\n  var doc = JSON.parse(storage.read(\"gs://my-data/\" + row.key));\n  storage.write(\"s3://my-copy/\" + row.key, JSON.stringify(doc), {contentType: \"application/json\"});\n  return {key: row.key, items: doc.items.length};\n}\n```\n\nA `url` is `gs://bucket/key` or `s3://bucket/key`. The key is used as it\nis, never percent-decoded. `storage.list(\"gs://bucket/\")` lists the whole\nbucket.\n\nCalls are synchronous: no `async`, `await` or promise is needed, or\nallowed. A failure throws an `Error` that names the URL and the reason,\nafter up to 3 attempts when the reason may pass (too many requests, a\nserver or network error).\n\n**Time.** Every call counts toward `timeoutMs`, and the lines of one\n`process` batch (up to 1000) share one `timeoutMs`. The default is 1\nsecond: raise it for code that calls storage. A timeout fails the node and\ncannot be caught; it names the storage call it cut off, and a write cut\noff may still have landed. When a storage call times out at the default,\nlook for lines starting `credential gcp:` or `credential aws:` in the\nnode's log: a credential that cannot be minted takes longer than that to\nfail.\n\n**Limits.** An object larger than `maxReadBytes`, a listing longer than\n`maxListItems` and an object that is not UTF-8 text throw. So does a URL\nor text to write that holds half of a surrogate pair. S3 directory buckets\n(`…--x-s3`, `…--xa-s3`) are not\nsupported.\n\n**Replay.** A replayed node writes the same objects again: derive keys\nfrom the row, not from the time or random values. A node whose output\ndepends on a `read` or `list` of data that can change during the Run must\nset `recovery: atomic`, or a replay that sees different data fails the\nnode.\n\n**Credentials.** Name a Credential per kind (`gcp`, `aws`) in the node's\n`credentials`. A node that names none gets the project's default\nCredential of the kind, if there is one, and may then do whatever that\none allows, although nobody named it. With neither, `storage` throws for\nthat cloud (`no Google credentials: give the node a gcp credential`). The\ncluster's own identity is not used, unless the node's environment itself\nnames one: a metadata host or web-identity variables, for example, set on\nthe node or injected into its pod. The code cannot\nread the credentials themselves, but the code acts with them:\ngrant the node only what whoever writes it may use.\n\nThe rill asks for storage only: the scope is `devstorage.read_write`,\nand the actions are `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` and\n`s3:AbortMultipartUpload`. An `aws` Credential made of plain keys\n(`aws-keys`) cannot be narrowed.\n\nThe `aws` need covers every bucket (`*`), so the console warns that the\nsession allows all resources, for every node of this rill; name the\nbuckets in the node's own `needs` to narrow it and end the warning. An\nentry replaces the rill's whole entry of that kind, so repeat\n`optional: true` if the node must also run without a credential:\n\n```yaml\nneeds:\n  - kind: aws\n    optional: true\n    permissions:\n      actions: [s3:GetObject, s3:ListBucket]\n      resources: [\"arn:aws:s3:::my-data\", \"arn:aws:s3:::my-data/*\"]\n```\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "code"
+    ],
+    "properties": {
+      "code": {
+        "title": "Code",
+        "description": "JavaScript that defines function transform(row), called per line, or function process(lines), called with batches of lines.",
+        "type": "string",
+        "minLength": 1,
+        "x-runnel-editor": "javascript",
+        "x-lang": "javascript"
+      },
+      "timeoutMs": {
+        "title": "Timeout",
+        "description": "The time one call may take, and the code's top level once at start, in milliseconds; 0 or absent: 1000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 1000
+      },
+      "region": {
+        "title": "Region",
+        "description": "The AWS region of the s3:// buckets; absent: AWS_REGION, else AWS_DEFAULT_REGION.",
+        "type": "string",
+        "minLength": 1
+      },
+      "maxReadBytes": {
+        "title": "Largest object read",
+        "description": "The largest object storage.read takes, in bytes; a larger one throws. Absent: 16777216 (16 MiB).",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1073741824,
+        "default": 16777216
+      },
+      "maxListItems": {
+        "title": "Longest listing",
+        "description": "The most objects storage.list returns; a longer listing throws. Absent: 10000.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000,
+        "default": 10000
+      }
+    }
+  }
+}

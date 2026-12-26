@@ -1,0 +1,28 @@
+{
+  "name": "inline",
+  "version": "0.1.1",
+  "category": "source",
+  "title": "Inline",
+  "description": "Writes a value from its config, once or repeat times.",
+  "docs": "# inline\n\nA source that writes one value given in its config. A string is written as\nit is (it may hold several lines); any other JSON value is written as one\nline of compact JSON.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `value` | any JSON value | required |\n| `repeat` | integer | how many times to write it; default 1 |\n\n```json\n{\"value\": {\"url\": \"https://example.com/a.csv\"}}\n```\n\nParams work here as in any config: `{\"value\": \"{{$.date}}\"}` writes the\nRun's param `date`.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "value"
+    ],
+    "properties": {
+      "value": {
+        "title": "Value",
+        "description": "What to write: a string as it is (it may hold several lines), any other JSON value as one line of compact JSON."
+      },
+      "repeat": {
+        "title": "Repeat",
+        "description": "How many times to write the value; default 1.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "name": "mock",
+  "version": "0.1.1",
+  "category": "source",
+  "title": "Mock",
+  "description": "Writes given or generated rows, and can fail on purpose.",
+  "docs": "# mock\n\nA source for trying pipelines out, including how they fail. It writes the\n`rows` of its config, then `generate.count` generated rows.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `rows` | list | written first; a string as it is, anything else as compact JSON |\n| `generate.count` | integer | how many rows to generate after `rows` |\n| `generate.fields` | object | field name to kind: `seq`, `int`, `float`, `bool`, `string`, `time` |\n| `failAfter` | integer | stop after this many rows and exit with `exitCode` (default 1) |\n| `exitCode` | 0 to 255 | the exit code; without `failAfter`, used once every row is written |\n| `delayMs` | integer | pause between rows |\n\n```json\n{\"generate\": {\"count\": 100, \"fields\": {\"id\": \"seq\", \"name\": \"string\", \"amount\": \"float\"}},\n \"failAfter\": 50, \"exitCode\": 3}\n```\n\nA string row is written as it is: one with `\\n` in it becomes several\nlines (`failAfter` still counts it as one row).\n\nGenerated rows depend only on their number (`seq` counts from 1), so a\nrestarted node writes the same rows again.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "rows": {
+        "title": "Rows",
+        "description": "Written first, one each: a string as it is, anything else as one line of compact JSON.",
+        "type": "array"
+      },
+      "generate": {
+        "title": "Generate",
+        "description": "Rows generated after the given rows; each depends only on its number, so a restarted node writes the same rows.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "description": "How many rows to generate after the given rows; default 0.",
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "fields": {
+            "title": "Fields",
+            "description": "The fields of each generated row: field name to kind.",
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "seq",
+                "int",
+                "float",
+                "bool",
+                "string",
+                "time"
+              ],
+              "x-enumTitles": [
+                "Sequence (1, 2, 3, …)",
+                "Integer (0 to 999)",
+                "Decimal (0 to 999.999)",
+                "True or false",
+                "Text (8 random letters)",
+                "Time (RFC 3339, a minute apart)"
+              ]
+            }
+          }
+        }
+      },
+      "failAfter": {
+        "title": "Fail after",
+        "description": "Stop after this many rows and exit with the exit code (1 when none is set).",
+        "type": "integer",
+        "minimum": 0
+      },
+      "exitCode": {
+        "title": "Exit code",
+        "description": "The code to exit with: after Fail after rows, else once every row is written; absent: 0, or 1 with Fail after.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "delayMs": {
+        "title": "Delay",
+        "description": "Pause between rows, in milliseconds; default 0.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      }
+    }
+  }
+}

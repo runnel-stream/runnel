@@ -1,0 +1,8 @@
+# Development only: the base plus a single MinIO with fixed credentials.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - storage.yaml
+  - minio.yaml
+  - networkpolicy.yaml

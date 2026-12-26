@@ -1,0 +1,36 @@
+{
+  "name": "json-map",
+  "version": "0.1.1",
+  "category": "transform",
+  "title": "JSON map",
+  "description": "Builds each output row from fields picked out of the input row by dot paths.",
+  "input": {
+    "mediaType": "application/x-ndjson"
+  },
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# json-map\n\nReads JSON rows and writes, for each, an object whose fields are picked\nout of the row by dot paths.\n\n```json\n{\"fields\": {\"id\": \"user.id\", \"city\": \"user.address.city\", \"firstTag\": \"tags.0\"}}\n```\n\nturns `{\"user\":{\"id\":7,\"address\":{\"city\":\"Kyiv\"}},\"tags\":[\"a\",\"b\"]}` into\n`{\"id\":7,\"city\":\"Kyiv\",\"firstTag\":\"a\"}`.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `fields` | object | output field to dot path, in the order written |\n\nA path's steps are object keys, or array indexes (`items.0.name`). A path\nthat leads nowhere gives `null`. Values are copied as they are: objects\nand arrays whole, numbers exactly as written. Output fields keep the\nconfig's order. A line that is not JSON fails the node (exit 1) with its\nline number.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "fields"
+    ],
+    "properties": {
+      "fields": {
+        "title": "Fields",
+        "description": "Output field to the dot path it is picked from (items.0.name), in the order written; a path that leads nowhere gives null.",
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

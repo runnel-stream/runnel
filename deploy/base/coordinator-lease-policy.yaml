@@ -1,0 +1,59 @@
+# Confines the coordinator to membership Leases. RBAC grants it leases in
+# runnel-system without names (see coordinator-rbac.yaml), which would reach
+# the operator's leader-election Lease too; this policy, enforced by the API
+# server itself (no webhook), refuses any write of the coordinator's service
+# account to a Lease there unless, before and after the change, the Lease is
+# labelled runnel.stream/coordinator-member=true and its name starts with
+# runnel-coordinator-, the prefix of the coordinator Deployment's pod names
+# (each replica's Lease is named after its pod). The one exception is the
+# Lease runnel-history-compactor, which the replicas elect the compactor of
+# history with: it may be created and updated (not deleted), and is not a
+# membership Lease. An overlay that renames the coordinator Deployment must
+# patch this policy too.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: runnel-coordinator-leases
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: runnel-system
+    resourceRules:
+      - apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        resources: [leases]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: coordinator
+      expression: request.userInfo.username == 'system:serviceaccount:runnel-system:runnel-coordinator'
+  validations:
+    - expression: >-
+        request.operation == 'DELETE' ||
+        object.metadata.name == 'runnel-history-compactor' ||
+        (object.metadata.name.startsWith('runnel-coordinator-') &&
+        has(object.metadata.labels) &&
+        'runnel.stream/coordinator-member' in object.metadata.labels &&
+        object.metadata.labels['runnel.stream/coordinator-member'] == 'true')
+      message: the coordinator may only write Leases whose names start with runnel-coordinator- and that are labelled runnel.stream/coordinator-member=true, and the Lease runnel-history-compactor
+    - expression: >-
+        request.operation == 'CREATE' ||
+        (request.operation == 'UPDATE' && oldObject.metadata.name == 'runnel-history-compactor') ||
+        (oldObject.metadata.name.startsWith('runnel-coordinator-') &&
+        has(oldObject.metadata.labels) &&
+        'runnel.stream/coordinator-member' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['runnel.stream/coordinator-member'] == 'true')
+      message: the coordinator may only change or delete Leases whose names start with runnel-coordinator- and that are labelled runnel.stream/coordinator-member=true, and change the Lease runnel-history-compactor
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: runnel-coordinator-leases
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  policyName: runnel-coordinator-leases
+  validationActions: [Deny]

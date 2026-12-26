@@ -1,0 +1,111 @@
+{
+  "name": "pytorch",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "PyTorch",
+  "description": "Trains or infers with PyTorch on a GPU or a CPU, with checkpoints kept in GCS or S3.",
+  "network": true,
+  "sharedMemory": true,
+  "recovery": "atomic",
+  "needs": [
+    {
+      "kind": "gcp",
+      "name": "GCS read and write",
+      "optional": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ]
+    },
+    {
+      "kind": "aws",
+      "name": "S3 read and write",
+      "optional": true,
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:ListBucket",
+          "s3:DeleteObject",
+          "s3:AbortMultipartUpload"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "input": {},
+  "docs": "# pytorch\n\nRuns a PyTorch program, to train a model or to use one, on a GPU or a CPU.\nThe program reads the node's input on stdin and writes the node's output\non stdout. What it writes to stderr is the node's log, and its exit code\nis the node's. With `checkpoint`, a folder of the program is kept in GCS or\nS3, so that a training goes on where it was after its machine is lost.\n\nThe rill ships PyTorch 2.14.1 for CUDA 12.6. On a GPU node the driver must\nsupport CUDA 12.6.\n\nBatch inference, one row out per row in:\n\n```python\nimport json, sys, torch\nmodel = torch.nn.Linear(10, 1).eval()\nmodel.load_state_dict(torch.load(\"model.pt\", map_location=\"cpu\"))  # a file of the package\nwith torch.inference_mode():\n    for line in sys.stdin:\n        row = json.loads(line)\n        row[\"score\"] = model(torch.tensor([row[\"features\"]])).item()\n        sys.stdout.write(json.dumps(row) + \"\\n\")\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `code` | Python | the program. Give this or `package`, not both |\n| `package` | `gs://` or `s3://` URL | a `.zip`, a `.tar.gz`, or a prefix ending in `/` with the program's files |\n| `entry` | path, `main.py` | the file of the package to run; only with `package` |\n| `args` | list of strings | the program's arguments |\n| `packages` | list of strings | installed with pip before the program starts |\n| `checkpoint.url` | `gs://` or `s3://` prefix ending in `/` | where the checkpoint folder is kept |\n| `checkpoint.syncSeconds` | integer, 60 | how often it is copied there; at least 10 |\n| `region` | string | the AWS region, for `s3://` URLs |\n\n`checkpoint.url`, and `package` when it is a prefix, must name a folder in\nthe bucket: a whole bucket (`gs://my-data/`) is refused, and so is a part of\nonly spaces in any of these URLs.\n\n## A training that resumes\n\nThis Pipeline trains on a GPU, saves every 100 steps, and goes on from the\nnewest checkpoint when it starts again. It runs on a CPU node too: leave\nout `nodeClass` and the `nvidia.com/gpu` limit.\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: train}\nspec:\n  params:\n    type: object\n    required: [job]\n    properties:\n      job: {type: string, minLength: 1}\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: train\n      rill: pytorch@0.1.0\n      nodeClass: gpu-l4-spot\n      resources:\n        requests: {cpu: \"4\", memory: 16Gi, ephemeral-storage: 20Gi}\n        limits: {memory: 16Gi, nvidia.com/gpu: 1}\n      credentials: {gcp: my-data-writer}\n      config:\n        checkpoint: {url: \"gs://my-data/ckpt/{{$.job}}/\", syncSeconds: 60}\n        code: |\n          import glob, json, os, signal, sys\n          import torch\n\n          # A small example. In earnest, save less often than every second\n          # sync: here, not more often than about every two minutes.\n          STEPS, EVERY, KEEP = 1000, 100, 3\n          stop = False\n\n          def on_term(*_):\n              global stop\n              stop = True\n\n          signal.signal(signal.SIGTERM, on_term)\n\n          ckpt = os.environ[\"RUNNEL_CHECKPOINT_DIR\"]\n          device = \"cuda\" if torch.cuda.is_available() else \"cpu\"\n          model = torch.nn.Linear(10, 1).to(device)\n          opt = torch.optim.Adam(model.parameters(), lr=0.01)\n\n          step = 0\n          saved = sorted(glob.glob(f\"{ckpt}/step-*.pt\"))  # by step, not by time\n          if saved:\n              state = torch.load(saved[-1], map_location=device, weights_only=True)\n              model.load_state_dict(state[\"model\"])\n              opt.load_state_dict(state[\"opt\"])\n              step = state[\"step\"]\n          print(f\"starting at step {step} on {device}\", file=sys.stderr)\n\n          def save():\n              path = f\"{ckpt}/step-{step:08d}.pt\"\n              state = {\"model\": model.state_dict(), \"opt\": opt.state_dict(), \"step\": step}\n              torch.save(state, path + \".tmp\")\n              os.replace(path + \".tmp\", path)\n              for old in sorted(glob.glob(f\"{ckpt}/step-*.pt\"))[:-KEEP]:\n                  os.remove(old)\n\n          while step < STEPS and not stop:\n              x = torch.randn(64, 10, device=device)\n              loss = (model(x) - x.sum(1, keepdim=True)).pow(2).mean()\n              opt.zero_grad()\n              loss.backward()\n              opt.step()\n              step += 1\n              if step % EVERY == 0:\n                  print(f\"step {step}: loss {loss.item():.4f}\", file=sys.stderr)\n                  save()\n\n          if stop:\n              # Only for a small checkpoint: it has seconds to reach the\n              # bucket, and does so only if the program exits 0.\n              save()\n              print(f\"stopped at step {step}\", file=sys.stderr)\n              sys.exit(0)\n          print(json.dumps({\"step\": step}))\n  edges:\n    - {from: start, to: train}\n```\n\n- For a checkpoint in S3, use an `s3://` URL, an `aws` Credential, `region`,\n  and the `needs` under [Cloud storage](#cloud-storage).\n- Every node that is not a source needs an incoming edge. A training that\n  reads no input takes one from an `inline` node, as here.\n- A GPU is asked for with a `nodeClass`, with\n  `resources.limits[\"nvidia.com/gpu\"]`, or with both.\n- `ephemeral-storage` covers the package, the installed packages and the\n  checkpoint folder, which are on the node's disk.\n- The rill asks for shared memory, which data loader workers use. What is\n  in `/dev/shm` counts against the memory limit: set one. Without it only\n  the machine's memory bounds `/dev/shm`.\n\n## Checkpoints\n\nThe program finds the folder's path in `RUNNEL_CHECKPOINT_DIR`. The folder\nstarts empty; before the program starts, every object under\n`checkpoint.url` is copied into it. If that fails, the node fails and the\nprogram does not start, so it cannot begin from nothing over good\ncheckpoints. Restored files keep their objects' modification times.\n\nWhile the program runs, the folder is synced to the bucket every\n`syncSeconds`, and once more after the program has ended.\n\n- **A file is copied once it is at rest**: unchanged from one sync to the\n  next, and for at least 8 seconds. This holds for every file, under a new\n  name or a known one. So a checkpoint is in the bucket up to two intervals\n  after the save, about two minutes with the default of 60 seconds. A file\n  that is rewritten more often than that is not copied while the program\n  runs; the node's log says so, again and again.\n- **Exit 0 copies everything**, also after a stop: the last sync takes every\n  new or changed file without waiting. If that sync fails, the node fails.\n- **After any other end nothing is copied and nothing is deleted.** When the\n  program fails or is killed, or its machine is lost, what it wrote in about\n  the last two intervals is not in the bucket. After a failure or a kill the\n  log names the files left behind.\n- **Write to a `.tmp` name, then rename** (`os.replace`), as above. Files\n  whose name starts with `.` or ends in `.tmp` are never copied, nor are\n  symbolic links. Without the rename a torn file can be copied, over a whole\n  one of the same name: when its writer pauses for 8 seconds, when it gives up\n  (a full disk whose error the program catches, a killed worker under a\n  launcher that lives on), or when the file is half written as the program\n  exits 0.\n- **Use one file per checkpoint, under a new name each time.** With that and\n  the rename, no order of saves, syncs and kills loses a checkpoint that has\n  reached the bucket.\n- **Several files per checkpoint** (a folder for each, as Hugging Face's\n  Trainer writes) are copied and deleted one by one. Save the new checkpoint\n  completely, then remove the old one. The other way round the bucket can be\n  left with parts of both and no whole checkpoint. Even when you save the\n  new one before removing the old, the newest one in the bucket can be\n  incomplete after a kill: check that all its files are there, and fall back\n  to the one before.\n- **Save less often than every second sync**: with the default interval, not\n  more often than about every two minutes. A checkpoint that is removed\n  before it was at rest is never copied. And a program that saves before\n  every sync always has a file that waits, so no old checkpoint is deleted\n  until it exits 0, and the bucket grows.\n- **Keep a checkpoint until it is uploaded.** A checkpoint must stay in the\n  folder until it has been uploaded: keep at least two, and save less often\n  than one upload takes. Otherwise each file is removed before its upload\n  ends and nothing new reaches the bucket.\n- **When an old object is deleted.** Its file has been gone for two syncs and\n  at least 8 seconds, no file in the folder is waiting to be copied, and the\n  bucket has a file that is at least as new and at least half as large. Only\n  objects that this node restored or wrote are deleted. The log says when\n  deletes are held, and when nothing new reaches the bucket. An old\n  checkpoint may stay in the bucket at the end of a Run.\n- **Keep only checkpoints in the folder.** A file that is appended to all the\n  time, a log or TensorBoard events, is copied only when the program exits 0,\n  and holds every delete until then. A large log or dataset at rest can be\n  the file that lets an older checkpoint go.\n- **Resume by the step in the name**, as above, not by the file's time: a file\n  whose upload was tried again can be newer in the bucket than those written\n  after it.\n\n### Which runs share checkpoints\n\nThe URL alone decides. A restart within a Run resumes, and so does a later\nRun with the same URL. To start fresh, use another one, for example with a\nrun parameter: `gs://my-data/ckpt/{{$.job}}/`. If the parameter is empty\nand no folder is left (`gs://my-data/{{$.job}}/`), the node refuses to\nstart. But `gs://my-data/run-{{$.job}}/` becomes `gs://my-data/run-/`, which\nall such Runs would share: make the parameter required, with `minLength: 1`,\nas above.\n\nTwo Runs at once on one prefix are not supported. They overwrite each\nother's files of the same name. On GCS an object is deleted only in the\nversion this node knows; on S3 it is deleted by name, whoever wrote it last.\n\nDo not use `checkpoint` on a node with `parallel`: its replicas would share\none prefix, and a replica that handles batches gets only 1 second after its\nstop signal.\n\n### When the node is stopped\n\nWith a `checkpoint` the program gets SIGTERM and has 8 seconds to end; then\nit is killed. The last sync follows and has 7 seconds, or more if the program\nends early: about 15 seconds in all after the stop. Without a `checkpoint`\nthe program has 18 seconds. A second signal ends the node at once, without\nthe last sync.\n\n- A save made on SIGTERM is copied only if the program then exits 0. The\n  node is still reported as stopped, not as succeeded, whatever the exit\n  code.\n- That save must be small enough to be written and copied in this time. One\n  of several gigabytes will not make it: rely on the periodic checkpoints,\n  and skip the save on a stop.\n- A spot machine gives about 30 seconds in all, or none when it is simply\n  gone. Only what the periodic syncs have copied is sure to be there.\n\nThe node's `recovery` is `atomic`: a lost attempt is started again from the\nbeginning. Rows a lost attempt wrote to stdout are discarded, and a program\nthat resumes writes only the later ones. Results that must survive go to\nthe checkpoint folder or to a bucket. The pod of a lost machine may go on\ncopying for a short time beside its replacement, and can write over an\nobject of the same name.\n\n## Program from a bucket\n\n`package` is an archive (`.zip` or `.tar.gz`) or a prefix, whose objects are\nall fetched. The program runs in the unpacked folder. A package may have at\nmost 100,000 entries and 10 GiB, packed and unpacked. An archive with a\npath that leaves the folder, a link or a device file is refused.\n\n## Packages\n\nA package is a PyPI name with optional extras and version specifiers:\n`einops`, `transformers>=4,<5`. URLs, paths, environment markers and pip\noptions are refused; a package given as a URL or with credentials is not\nrepeated in the error. To use another index, set `PIP_INDEX_URL`,\n`PIP_EXTRA_INDEX_URL` or `PIP_CONFIG_FILE` in the node's `env`.\n\nThe packages are installed at every start, into a venv that also sees the\nimage's own. `torch` stays at the image's version: a package that needs\nanother one fails the install. `torchvision` and `torchaudio` are held too,\nbut only if the base image ships them; if it does not, install a version\nthat matches the image's PyTorch and CUDA. Pin versions, so that a restarted\nnode gets the same ones.\n\npip runs without the node's cloud credentials; the program has them. The\nscript can read the node's own credentials (environment, token files):\nwhoever writes it can see them. So can the packages it installs, when they\nare installed and when they are imported: install only packages you trust.\n\n## Cloud storage\n\n`package` and `checkpoint` use the node's `gcp` Credential for `gs://` and\nits `aws` Credential for `s3://`: name one in the node's `credentials`, or\nthe project's default is taken. Without one the node fails. The\nmachine's own identity is never used for them, only one that the node's\nenvironment itself names. This does not bind the program: its\nlibraries may find the machine's identity, if the cluster lets pods reach\nit.\n\nThe program gets the same credentials, short-lived and refreshed; Google's\nand Amazon's libraries find them by themselves. The scope is\n`devstorage.read_write`, and the actions are `s3:GetObject`,\n`s3:PutObject`, `s3:ListBucket`, `s3:DeleteObject` and\n`s3:AbortMultipartUpload`.\n\n**S3 permissions.** The rill's `aws` need covers every bucket (`*`). That is\na default, and the console warns of it. Name the bucket and the folder in\nthe node's own `needs`, which replaces the rill's whole `aws` entry:\n\n```yaml\nneeds:\n  - kind: aws\n    optional: true\n    permissions:\n      actions: [s3:GetObject, s3:PutObject, s3:ListBucket, s3:DeleteObject, s3:AbortMultipartUpload]\n      resources: [\"arn:aws:s3:::my-data\", \"arn:aws:s3:::my-data/ckpt/*\"]\n```\n\n`s3:ListBucket` needs the bucket itself, the other actions its objects. A\n`package` in another place needs its own ARNs in the list. An `aws`\nCredential made of plain keys (`aws-keys`) cannot be narrowed: with it the\nprogram may do whatever the keys may do.\n\n**S3 region.** For `package` and `checkpoint` it is `region`, else\n`AWS_REGION`, else `AWS_DEFAULT_REGION` from the node's `env`. With\n`region`, the program gets both variables, unless the node sets one of\nthem. (boto3 reads only `AWS_DEFAULT_REGION`.)\n\n**Unfinished uploads.** A node that is killed can leave parts of a large\nupload in the bucket, and S3 bills them. Give the bucket a lifecycle rule\nwith `AbortIncompleteMultipartUpload`.\n\n## The image\n\n- It is about 4 GB compressed, for linux/amd64 only. The first pull on a\n  machine takes minutes. A pull that is only slow fails nothing, but after\n  a failed pull the retry counts against the operator's `--pull-deadline`\n  (5 minutes by default): raise it if a single retry can take longer.\n- Upgrade Runnel before you install this rill. An older console drops\n  `sharedMemory` from the version it installs, and that version keeps\n  lacking it after the upgrade: remove it and install it again, or set\n  `sharedMemory: true` on the node.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "title": "Code",
+        "description": "The Python program: reads the input on stdin, writes the output on stdout. Give this or package, not both.",
+        "type": "string",
+        "minLength": 1,
+        "x-runnel-editor": "python",
+        "x-lang": "text"
+      },
+      "package": {
+        "title": "Package",
+        "description": "The program in a bucket: a gs:// or s3:// URL of a .zip or .tar.gz, or a prefix ending in /. Give this or code, not both.",
+        "type": "string"
+      },
+      "entry": {
+        "title": "Entry",
+        "description": "The file of the package to run. Only with package.",
+        "type": "string",
+        "default": "main.py"
+      },
+      "args": {
+        "title": "Arguments",
+        "description": "Arguments for the program.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "packages": {
+        "title": "Packages",
+        "description": "Installed with pip before the program starts: PyPI names with optional extras and version specifiers, such as einops>=0.8. The image's torch stays.",
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?(\\[[A-Za-z0-9._, -]+\\])?(\\s*(===|==|!=|~=|<=|>=|<|>)\\s*[A-Za-z0-9.*+!_-]+(\\s*,\\s*(===|==|!=|~=|<=|>=|<|>)\\s*[A-Za-z0-9.*+!_-]+)*)?$"
+        }
+      },
+      "checkpoint": {
+        "title": "Checkpoint",
+        "description": "Keeps the folder RUNNEL_CHECKPOINT_DIR in a bucket: filled before the program starts, copied back while it runs.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "title": "URL",
+            "description": "A gs:// or s3:// prefix ending in /, with a folder in the bucket. Runs with the same URL share checkpoints.",
+            "type": "string"
+          },
+          "syncSeconds": {
+            "title": "Sync interval",
+            "description": "Seconds between two syncs of the folder to the bucket, at least 10. A file is copied once it is unchanged from one sync to the next.",
+            "type": "integer",
+            "minimum": 10,
+            "default": 60
+          }
+        }
+      },
+      "region": {
+        "title": "Region",
+        "description": "The AWS region of the buckets, for s3:// URLs. Default: AWS_REGION, else AWS_DEFAULT_REGION, from the node's env.",
+        "type": "string"
+      }
+    }
+  }
+}

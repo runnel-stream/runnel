@@ -1,0 +1,220 @@
+# deploy/dev for the kind end-to-end tests (`make kind-up`):
+# - short operator backoffs (200 ms to 2 s) and a 20 s image pull deadline,
+#   so that failure tests finish quickly;
+# - a 500 ms queue poll (operator), so that a pushed item starts quickly;
+# - a 10 s scale-down delay (operator) and a 10 s batch lease grace
+#   (coordinator), so that the parallel tests see a node scale down and a
+#   held-back batch handed out within their runs;
+# - the console's query sidecar's history cache (emptyDir) held to 1Gi;
+# - imagePullPolicy Never for the Runnel images in Deployments (the
+#   operator, the coordinator, the console and the broker): they are
+#   loaded into the node with `kind load`, never pulled. (The shim image of
+#   the node pods' init container and the test programs' image are chosen
+#   by the operator and the pipelines; their tag dev is not latest, so the
+#   kubelet uses IfNotPresent and finds the loaded images.)
+# - an OTLP receiver (otlpsink.yaml, namespace runnel-otel) that the
+#   coordinator and the operator push their metrics and traces to;
+# - retention and trimming on the tests' time scale, a 90 s idle
+#   eviction and a 10 s queue sweep (coordinator, appended flags);
+# - a Guaranteed test MinIO (requests = limits), which the kernel does not
+#   pick when the shared VM runs short of memory;
+# - the admission policy runnel-run-pods also exempts kind's admin user,
+#   kubernetes-admin (the user of the kubeconfig the tests use, kubeadm's
+#   admin.conf): the isolation, parallel and retention tests forge pods of
+#   Runs on purpose, as that user, to test the coordinator's own checks,
+#   which the policy would refuse first. Every other user is held to it as
+#   in the base; the policy is tested on envtest (deploy/broker_test.go,
+#   TestRunPodsOnlyByOperator).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../deploy/dev
+  - otlpsink.yaml
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: runnel-operator
+      namespace: runnel-system
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --backoff-min=200ms
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --backoff-max=2s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --pull-deadline=20s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --scale-down-delay=10s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --queue-poll=500ms
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      # The base's operator container has no env list, so the whole list
+      # is added (a JSON patch cannot append to a missing list); TestOverlay
+      # fails should the base gain one that this would replace.
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value:
+          - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: http://otlpsink.runnel-otel.svc:4318
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: runnel-coordinator
+      namespace: runnel-system
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/args/10
+        value: --batch-lease-grace=30s
+      - op: replace
+        path: /spec/template/spec/containers/0/args/10
+        value: --batch-lease-grace=10s
+      # Retention and trimming on the test cluster's time scale
+      # (retention_test.go, soak_test.go): a fast sweep every 5 s, the slow
+      # one every 20 s, an unreported run due 30 s after its adoption,
+      # cleanup and trimming every 5 s, and a 10 s trim settle period. The
+      # settle period is below the computed default, which the coordinator
+      # warns about at start: safe here, where every coordinator is of this
+      # version. Appended after the base's args (later ones win), so that
+      # the patch by index above keeps its place.
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --retention-sweep=5s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --retention-adopt=20s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --retention-default=30s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --trim-interval=5s
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --trim-settle=10s
+      # A run without a live session for 90 s is dropped from memory (and
+      # loaded again at its next HELLO), so that a Run deleted while
+      # running is adopted by the slow sweep within the retention test,
+      # whichever replica holds it (retention_test.go, "deleted,
+      # coordinators up").
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --idle-evict=90s
+      # The queue sweep every 10 s, so that the storage of a deleted Queue
+      # leaves the bucket within minutes (queue_test.go,
+      # TestQueueDeletion): its Deleted pass runs every sixth sweep, and
+      # needs two sightings of the Queue's absence a minute apart.
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --queue-sweep=10s
+      # Run history compacted every minute (base 1h): closed hours only,
+      # unless history_test.go adds the test-only
+      # --history-compact-settle=-1h for its own step.
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --history-compact-interval=1m
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://otlpsink.runnel-otel.svc:4318
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: runnel-broker
+      namespace: runnel-system
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  - target:
+      group: admissionregistration.k8s.io
+      version: v1
+      kind: ValidatingAdmissionPolicy
+      name: runnel-run-pods
+    patch: |-
+      - op: test
+        path: /spec/matchConditions/0/expression
+        value: request.userInfo.username != 'system:serviceaccount:runnel-system:runnel-operator'
+      - op: replace
+        path: /spec/matchConditions/0/expression
+        value: >-
+          request.userInfo.username != 'system:serviceaccount:runnel-system:runnel-operator' &&
+          request.userInfo.username != 'kubernetes-admin'
+  # The console's appliers name runnel-applier:dev without a pull policy;
+  # their tag is not latest, so the kubelet uses IfNotPresent and finds the
+  # loaded image.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: runnel-console
+      namespace: runnel-system
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      - op: test
+        path: /spec/template/spec/containers/1/name
+        value: query
+      - op: replace
+        path: /spec/template/spec/containers/1/imagePullPolicy
+        value: Never
+      # The query sidecar's history cache held to 1Gi (base 10Gi): the
+      # kind node shares a small disk with the host.
+      - op: test
+        path: /spec/template/spec/volumes/2/name
+        value: history-cache
+      - op: replace
+        path: /spec/template/spec/volumes/2/emptyDir/sizeLimit
+        value: 1Gi
+  # The test store is Guaranteed (requests = limits for memory and CPU), so
+  # that under memory pressure in a shared VM the kernel never picks it: a
+  # BestEffort MinIO was the first victim (oom_score_adj 1000) and took the
+  # store away under the soak. GOMEMLIMIT holds MinIO's Go collector to
+  # about 80 % of its limit, so that its own cgroup does not kill it.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: minio
+      namespace: runnel-system
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests:
+            cpu: "2"
+            memory: 1Gi
+          limits:
+            cpu: "2"
+            memory: 1Gi
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: GOMEMLIMIT
+          value: 819MiB
+      # The Guaranteed class needs requests = limits on every container,
+      # the init container too (it runs before, so it adds nothing to what
+      # the pod reserves).
+      - op: add
+        path: /spec/template/spec/initContainers/0/resources
+        value:
+          requests:
+            cpu: "2"
+            memory: 1Gi
+          limits:
+            cpu: "2"
+            memory: 1Gi

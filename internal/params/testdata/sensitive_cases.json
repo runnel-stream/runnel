@@ -1,0 +1,131 @@
+[
+  {
+    "name": "top-level field",
+    "schema": {"type": "object", "properties": {"token": {"type": "string", "x-sensitive": true}, "day": {"type": "string"}}},
+    "pointers": ["/token"],
+    "formMarks": ["/token"]
+  },
+  {
+    "name": "nested object field",
+    "schema": {"type": "object", "properties": {"db": {"type": "object", "properties": {"password": {"type": "string", "x-sensitive": true}, "host": {"type": "string"}}}}},
+    "pointers": ["/db/password"],
+    "formMarks": ["/db/password"]
+  },
+  {
+    "name": "field of array items",
+    "schema": {"type": "object", "properties": {"hosts": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string", "x-sensitive": true}, "name": {"type": "string"}}}}}},
+    "pointers": ["/hosts/*/key"],
+    "formMarks": ["/hosts/*/key"]
+  },
+  {
+    "name": "array items marked",
+    "schema": {"type": "object", "properties": {"keys": {"type": "array", "items": {"type": "string", "x-sensitive": true}}}},
+    "pointers": ["/keys/*"],
+    "formMarks": ["/keys/*"]
+  },
+  {
+    "name": "marked object",
+    "schema": {"type": "object", "properties": {"creds": {"type": "object", "x-sensitive": true, "properties": {"user": {"type": "string"}}}}},
+    "pointers": ["/creds"],
+    "formMarks": ["/creds"]
+  },
+  {
+    "name": "parent and child marked",
+    "schema": {"type": "object", "properties": {"creds": {"type": "object", "x-sensitive": true, "properties": {"password": {"type": "string", "x-sensitive": true}}}}},
+    "pointers": ["/creds"],
+    "formMarks": ["/creds"]
+  },
+  {
+    "name": "marked enum",
+    "schema": {"type": "object", "properties": {"level": {"enum": ["a", "b"], "x-sensitive": true}}},
+    "pointers": ["/level"],
+    "formMarks": ["/level"]
+  },
+  {
+    "name": "oneOf options, one member marks a field",
+    "schema": {"type": "object", "properties": {"auth": {"oneOf": [
+      {"title": "Basic", "properties": {"kind": {"const": "basic"}, "user": {"type": "string"}, "secret": {"type": "string", "x-sensitive": true}}},
+      {"title": "None", "properties": {"kind": {"const": "none"}}}
+    ]}}},
+    "pointers": ["/auth/secret"],
+    "formMarks": ["/auth/secret"]
+  },
+  {
+    "name": "oneOf options, members mark different fields",
+    "schema": {"type": "object", "properties": {"auth": {"type": "object", "oneOf": [
+      {"properties": {"kind": {"const": "password"}, "password": {"type": "string", "x-sensitive": true}}},
+      {"properties": {"kind": {"const": "token"}, "token": {"type": "string", "x-sensitive": true}}}
+    ]}}},
+    "pointers": ["/auth/password", "/auth/token"],
+    "formMarks": ["/auth/password", "/auth/token"]
+  },
+  {
+    "name": "oneOf options with a nested object",
+    "schema": {"type": "object", "properties": {"store": {"type": "object", "oneOf": [
+      {"properties": {"kind": {"const": "s3"}, "s3": {"type": "object", "properties": {"secretKey": {"type": "string", "x-sensitive": true}, "bucket": {"type": "string"}}}}},
+      {"properties": {"kind": {"const": "gcs"}, "keyJson": {"type": "string", "x-sensitive": true}}}
+    ]}}},
+    "pointers": ["/store/keyJson", "/store/s3/secretKey"],
+    "formMarks": ["/store/keyJson", "/store/s3/secretKey"]
+  },
+  {
+    "name": "oneOf options with an array",
+    "schema": {"type": "object", "properties": {"auth": {"oneOf": [
+      {"properties": {"mode": {"const": "keys"}, "keys": {"type": "array", "items": {"type": "string", "x-sensitive": true}}}},
+      {"properties": {"mode": {"const": "off"}}}
+    ]}}},
+    "pointers": ["/auth/keys/*"],
+    "formMarks": ["/auth/keys/*"]
+  },
+  {
+    "name": "oneOf that is not options, marker on a member",
+    "schema": {"type": "object", "properties": {"auth": {"oneOf": [{"type": "string", "x-sensitive": true}, {"type": "integer"}]}}},
+    "pointers": ["/auth"],
+    "formMarks": []
+  },
+  {
+    "name": "marker under additionalProperties",
+    "schema": {"type": "object", "properties": {"headers": {"type": "object", "additionalProperties": {"type": "string", "x-sensitive": true}}}},
+    "pointers": ["/headers"],
+    "formMarks": []
+  },
+  {
+    "name": "marker under root additionalProperties",
+    "schema": {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": {"type": "string", "x-sensitive": true}},
+    "pointers": [""],
+    "formMarks": []
+  },
+  {
+    "name": "marker at depth 7",
+    "schema": {"type": "object", "properties": {"a": {"type": "object", "properties": {"b": {"type": "object", "properties": {"c": {"type": "object", "properties": {"d": {"type": "object", "properties": {"e": {"type": "object", "properties": {"f": {"type": "object", "properties": {"g": {"type": "string", "x-sensitive": true}}}}}}}}}}}}}}},
+    "pointers": ["/a/b/c/d/e/f/g"],
+    "formMarks": ["/a/b/c/d/e/f/g"]
+  },
+  {
+    "name": "property names with / and ~",
+    "schema": {"type": "object", "properties": {"a/b": {"type": "object", "properties": {"c~d": {"type": "string", "x-sensitive": true}, "e": {"type": "string"}}}}},
+    "pointers": ["/a~1b/c~0d"],
+    "formMarks": ["/a~1b/c~0d"]
+  },
+  {
+    "name": "property named *",
+    "schema": {"type": "object", "properties": {"*": {"type": "string", "x-sensitive": true}, "x": {"type": "string"}}},
+    "pointers": ["/*"],
+    "formMarks": ["/*"]
+  },
+  {
+    "name": "oneOf option field with / ~ and * in its name",
+    "schema": {"type": "object", "properties": {"conn": {"oneOf": [
+      {"properties": {"kind": {"const": "a"}, "p/w~*": {"type": "string", "x-sensitive": true}}},
+      {"properties": {"kind": {"const": "b"}, "user": {"type": "string"}}}
+    ]}}},
+    "pointers": ["/conn/p~1w~0*"],
+    "formMarks": ["/conn/p~1w~0*"]
+  },
+  {
+    "name": "no marker",
+    "schema": {"type": "object", "properties": {"a": {"type": "string", "x-sensitive": false}, "b": {"type": "string", "default": "x"}}},
+    "pointers": [],
+    "formMarks": []
+  }
+]

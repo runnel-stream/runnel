@@ -1,0 +1,284 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: queues.runnel.stream
+spec:
+  group: runnel.stream
+  names:
+    kind: Queue
+    listKind: QueueList
+    plural: queues
+    shortNames:
+    - mq
+    singular: queue
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.pipelineRef.name
+      name: Pipeline
+      type: string
+    - jsonPath: .status.waiting
+      name: Waiting
+      type: integer
+    - jsonPath: .status.running
+      name: Running
+      type: integer
+    - jsonPath: .status.done
+      name: Done
+      type: integer
+    - jsonPath: .status.failed
+      name: Failed
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Queue holds items, each of which becomes one Run of the queue's
+          pipeline, retried up to MaxAttempts. Its name is a DNS label of at most
+          63 characters.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            default: {}
+            description: |-
+              QueueSpec is what a queue's items run and the limits they run under.
+              Every field can be changed at any time; a change applies to attempts that
+              start after it.
+            properties:
+              itemTimeout:
+                default: 0s
+                description: |-
+                  ItemTimeout cancels a run older than this; it counts as a failed
+                  attempt. Default 0, no limit. A Go duration (DurationPattern).
+                maxLength: 64
+                pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$
+                type: string
+                x-kubernetes-validations:
+                - message: must be a duration that fits in 2562047h
+                  rule: duration(self) >= duration('0s')
+              keepFinished:
+                default: 720h
+                description: |-
+                  KeepFinished is how long a done or failed item is remembered.
+                  Default 720h. A Go duration (DurationPattern).
+                maxLength: 64
+                pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$
+                type: string
+                x-kubernetes-validations:
+                - message: must be a duration that fits in 2562047h
+                  rule: duration(self) >= duration('0s')
+              keepRuns:
+                default: 24h
+                description: |-
+                  KeepRuns is how long the Run object of a finished attempt is kept.
+                  Default 24h. A Go duration (DurationPattern).
+                maxLength: 64
+                pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$
+                type: string
+                x-kubernetes-validations:
+                - message: must be a duration that fits in 2562047h
+                  rule: duration(self) >= duration('0s')
+              maxAttempts:
+                default: 3
+                description: |-
+                  MaxAttempts is how many runs an item gets before it is set aside.
+                  Default 3, 1 to 100.
+                format: int32
+                maximum: 100
+                minimum: 1
+                type: integer
+              maxConcurrent:
+                default: 1
+                description: |-
+                  MaxConcurrent is how many runs are in progress at once; 0 pauses the
+                  queue. Default 1, at most 1000.
+                format: int32
+                maximum: 1000
+                minimum: 0
+                type: integer
+              maxRestarts:
+                default: 3
+                description: |-
+                  MaxRestarts is copied to every Run: the restarts allowed per node
+                  inside one run. Default 3, at most 1000 (MaxRestartsLimit).
+                format: int32
+                maximum: 1000
+                minimum: 0
+                type: integer
+              pipelineRef:
+                description: |-
+                  PipelineRef names the pipeline every item starts a Run of. A queue
+                  without one is valid: its items wait until one is set.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              retryBackoff:
+                default:
+                  max: 10m
+                  min: 10s
+                description: RetryBackoff is the wait before attempt n+1; default
+                  10s to 10m.
+                properties:
+                  max:
+                    default: 10m
+                    description: Max caps the wait; default 10m. A Go duration (DurationPattern).
+                    maxLength: 64
+                    pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration that fits in 2562047h
+                      rule: duration(self) >= duration('0s')
+                  min:
+                    default: 10s
+                    description: |-
+                      Min is the wait after the first failure; default 10s. A Go duration
+                      (DurationPattern).
+                    maxLength: 64
+                    pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be a duration that fits in 2562047h
+                      rule: duration(self) >= duration('0s')
+                type: object
+                x-kubernetes-validations:
+                - message: max must not be less than min
+                  rule: duration(self.max) >= duration(self.min)
+            type: object
+          status:
+            description: QueueStatus is written only by the operator, at a rationed
+              interval.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              done:
+                description: Done counts items one of whose runs succeeded.
+                format: int64
+                type: integer
+              failed:
+                description: Failed counts items set aside.
+                format: int64
+                type: integer
+              oldestWaitingSeconds:
+                description: OldestWaitingSeconds is the age of the oldest waiting
+                  item.
+                format: int64
+                type: integer
+              retrying:
+                description: |-
+                  Retrying counts items that failed at least once and wait for the
+                  backoff.
+                format: int64
+                type: integer
+              running:
+                description: Running counts items with a run in progress.
+                format: int64
+                type: integer
+              waiting:
+                description: Waiting counts items pushed that have no run yet.
+                format: int64
+                type: integer
+            required:
+            - done
+            - failed
+            - oldestWaitingSeconds
+            - retrying
+            - running
+            - waiting
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: name must be a DNS label of at most 63 characters
+          rule: self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(self.metadata.name)
+            <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

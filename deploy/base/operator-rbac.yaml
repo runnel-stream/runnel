@@ -1,0 +1,142 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runnel-operator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+---
+# Cluster-wide the operator has its own resources and reads Namespaces, to
+# find the enrolled ones. Pods, ConfigMaps and Events it has per
+# environment namespace only, from environment-roles.yaml bound there;
+# secrets in one only if it binds pull-secret-reader.yaml, and its own in
+# runnel-system (below). Creating and deleting Runs (the queue dispatcher)
+# is per environment namespace too; updating
+# them (its finalizer on a queue's Runs) is here, with the rest of its
+# rights on Runs. queues/finalizers: a queue's Runs are owned by their
+# Queue, with blockOwnerDeletion. Schedules and Notifiers it only gets,
+# lists and watches, and writes their status: it puts no finalizer on them
+# or on their Runs. A Notifier's Secret in an environment namespace it
+# reads (get, without list or watch, at send time) through
+# runnel-pull-secret-reader, which the console binds there. NodeClasses it reads, to place a Run's
+# pods by their node's class, and Rills, to resolve a rill node to its
+# pinned image, and RillRegistries, to find a rill's pull secret. That
+# secret it reads in runnel-registries (registries-namespace.yaml) and
+# copies into an environment namespace through runnel-pull-secret-writer
+# (pull-secret-reader.yaml), held to its copies by
+# operator-pull-secrets.yaml. Nodes and the PriceList it reads for the
+# cost meter, which once a minute splits what each machine cost among
+# Runnel's pods; it reads no pod cluster-wide, only in environment
+# namespaces and in runnel-system (below).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-operator
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [runnel.stream]
+    resources: [runs, pipelines, queues]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [runnel.stream]
+    resources: [schedules, notifiers]
+    verbs: [get, list, watch]
+  - apiGroups: [runnel.stream]
+    resources: [runs/status, pipelines/status, queues/status, schedules/status, notifiers/status]
+    verbs: [get, update, patch]
+  - apiGroups: [runnel.stream]
+    resources: [runs/finalizers, queues/finalizers]
+    verbs: [update]
+  - apiGroups: [runnel.stream]
+    resources: [nodeclasses, rills, rillregistries, credentials]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [runnel.stream]
+    resources: [pricelists]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runnel-operator
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runnel-operator
+subjects:
+  - kind: ServiceAccount
+    name: runnel-operator
+    namespace: runnel-system
+---
+# In the operator's own namespace only:
+# - leader election: get and update of its own Lease only, by name
+#   (runnel-operator, the manager's LeaderElectionID), create of a Lease
+#   (create cannot be restricted by name), and the Events it emits on that
+#   Lease; the coordinators' membership Leases stay out of reach;
+# - the certificate authority: get and update of its own objects only, by
+#   name: the Secrets runnel-ca (the CAs and their keys) and
+#   runnel-coordinator-tls and runnel-broker-tls (the coordinator's and the
+#   broker's serving certificates), and the bundle ConfigMap runnel-ca. Other Secrets and ConfigMaps here, such as
+#   runnel-storage with the object-store credentials, stay out of reach:
+#   only the coordinator holds those. create cannot be restricted by name
+#   in Kubernetes (the name is not known when it is authorised), so it is
+#   granted on secrets and configmaps without names; it reads nothing and
+#   cannot overwrite an object that exists. No list or watch;
+# - the cost meter: get, list and watch of the pods here (the operator, the
+#   coordinators, the console and the broker), which it charges to the
+#   system line.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runnel-operator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [runnel-operator]
+    verbs: [get, update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [runnel-ca, runnel-coordinator-tls, runnel-broker-tls]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [runnel-ca]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runnel-operator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runnel-operator
+subjects:
+  - kind: ServiceAccount
+    name: runnel-operator
+    namespace: runnel-system

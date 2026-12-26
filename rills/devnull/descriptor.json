@@ -1,0 +1,14 @@
+{
+  "name": "devnull",
+  "version": "0.1.0",
+  "category": "sink",
+  "title": "Devnull",
+  "description": "Reads its input and discards it.",
+  "input": {},
+  "docs": "# devnull\n\nA sink that reads every byte of its input and throws it away. Use it to\nend a branch whose output nobody needs, or to measure how fast an upstream\nnode writes. It logs how many bytes it discarded and writes nothing.\n\nIt takes no config.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

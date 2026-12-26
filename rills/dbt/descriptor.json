@@ -1,0 +1,307 @@
+{
+  "name": "dbt",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "dbt",
+  "description": "Runs a dbt project from git or a bucket on PostgreSQL or BigQuery, with one row per result.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "name": "BigQuery and GCS read",
+      "optional": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/bigquery",
+        "https://www.googleapis.com/auth/devstorage.read_only"
+      ]
+    },
+    {
+      "kind": "aws",
+      "name": "S3 read",
+      "optional": true,
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    },
+    {
+      "kind": "static",
+      "name": "Database password, git token",
+      "optional": true
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# dbt\n\nRuns a [dbt](https://docs.getdbt.com/) project as one step of a Pipeline: it\nfetches the project from a git repository or a bucket, runs one dbt command\nagainst PostgreSQL or BigQuery, and writes one JSON row per result.\n\nThe image has dbt-core 1.12.8, dbt-postgres 1.11.0 and dbt-bigquery 1.12.5 on\nPython 3.12, and `git`.\n\nThe input is not read. The node still needs an incoming edge (the rill is a\ntransform): give it one from any source, such as `inline`, or from the nodes\nthat load the tables the models read, so that dbt starts after them.\n\nA project in a private git repository, run on PostgreSQL:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: shop-models}\nspec:\n  params:\n    type: object\n    required: [day]\n    properties:\n      day: {type: string, minLength: 1}\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: models\n      rill: dbt@0.1.0\n      resources:\n        requests: {cpu: 500m, memory: 1Gi}\n        limits: {memory: 2Gi}\n      credentials: {static: warehouse}\n      config:\n        project:\n          git: {url: \"https://github.com/example/shop.git\", ref: main, subdir: dbt}\n        credential: warehouse\n        target:\n          type: postgres\n          host: warehouse.example.com\n          database: shop\n          user: dbt\n          schema: analytics\n        command: build\n        select: [\"tag:daily\"]\n        vars: {day: \"{{$.day}}\"}\n  edges:\n    - {from: start, to: models}\n```\n\nA project in a bucket, run on BigQuery:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: shop-models-bigquery}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: models\n      rill: dbt@0.1.0\n      resources:\n        requests: {cpu: 500m, memory: 1Gi}\n        limits: {memory: 2Gi}\n      credentials: {gcp: warehouse}\n      config:\n        project: {bucket: \"gs://my-data/dbt/shop.zip\"}\n        target:\n          type: bigquery\n          project: my-project\n          dataset: analytics\n          location: EU\n          maximumBytesBilled: 10000000000\n        command: build\n  edges:\n    - {from: start, to: models}\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `project` | object | required: where the dbt project is, see [Project](#project) |\n| `target` | object | required: the database, see [Target](#target) |\n| `credential` | string | the node's `static` credential: required for PostgreSQL, and for a private git repository |\n| `command` | `run`, `build`, `test`, `seed`, `snapshot` or `compile` | default `run` |\n| `select`, `exclude` | lists of strings | dbt's selectors, such as `orders+`, `tag:daily` or `path:models/staging` |\n| `vars` | object | dbt's `--vars` |\n| `fullRefresh` | boolean | rebuild incremental models and seeds from nothing; for `run`, `build`, `seed` and `compile` |\n| `failFast` | boolean | stop at the first failure |\n| `deps` | boolean | run `dbt deps` first; default: when the project has a `packages.yml` or `dependencies.yml` |\n| `timeoutMs` | integer | the time the whole node may take, the fetch included, after which it fails; default 0, no limit |\n\nSelectors and vars are passed to dbt as they are, never through a shell. A\nselector may not start with `-`. One that matches nothing is no failure: dbt\nwarns in the log, and the node succeeds without a row.\n\n## Project\n\nGive one of the two:\n\n| Field | | |\n|---|---|---|\n| `project.git.url` | `https://` URL | the repository |\n| `project.git.ref` | string | required: a branch, a tag or a commit |\n| `project.git.subdir` | path | the folder with `dbt_project.yml`; default the top |\n| `project.bucket` | `gs://` or `s3://` URL | a `.zip`, a `.tar.gz`, or a prefix ending in `/`, with `dbt_project.yml` at its top |\n| `project.region` | string | the AWS region of the bucket, for `s3://`; default `AWS_REGION` from the node's `env` |\n\n- **git.** Only `https://` is taken: no ssh, no local paths, and no user or\n  token in the URL. For a private repository put a token that may read it in\n  the key `gitToken` of the static credential. GitHub, GitLab and Azure DevOps\n  take the bare token; where the user counts too (Bitbucket's\n  `x-token-auth`, a GitLab deploy token) write `user:token`. The token goes to\n  the repository's host only, and is not in the checkout. Only the commit is\n  fetched, not its history (for a short commit all branches are: give the\n  whole one). Submodules and Git LFS files are not fetched, and a\n  symbolic link becomes a small file that holds its target.\n- With a token the URL must not redirect: the node fails and names the host it\n  leads to. Give the final URL; on GitLab it ends in `.git`.\n- A branch moves: a node that is started again may get a newer commit. Name a\n  tag or a commit where that matters.\n- **Bucket.** `gs://` uses the node's `gcp` credential and `s3://` its `aws`\n  credential; the machine's own identity is never used. A project may have at\n  most 100,000 files and 10 GiB. An archive with links is refused.\n\n**A dbt project is code.** Its SQL, macros and packages run with the node's\nrights in the database, and can read the node's cloud credentials with\n`env_var`: run only projects you trust. The rill keeps a repository or an\narchive from doing more than that, such as reaching other files of the pod or\nsending the git token elsewhere; it does not protect against the project\nitself.\n\n### Packages\n\n`dbt deps` downloads the packages the project names from the internet\n(hub.getdbt.com and GitHub) at each start of the node. Commit the\n`package-lock.yml` that `dbt deps` writes: with it every run gets the same\nversions. To download nothing, put the installed `dbt_packages` folder into\nthe project and set `deps: false`. `dbt deps` runs without the node's\ncredentials, so private packages do not work yet. A package with a symbolic\nlink that leads out of the fetched repository or archive fails the node, and\n`packages-install-path` must be a plain path in the project, not a template.\n\n## Target\n\nThe rill writes the connection profile itself. A `profiles.yml` in the project\nis not used, and neither is the profile's name in `dbt_project.yml`.\n\n| Field | | |\n|---|---|---|\n| `type` | `postgres` or `bigquery` | required |\n| `name` | string | what `target.name` is in the project's code; default `runnel`. Set it to `prod` if your macros look for that |\n| `threads` | integer | how many models are built at once; default 4 |\n\n### PostgreSQL\n\n| Field | | |\n|---|---|---|\n| `host`, `database`, `user` | string | required |\n| `port` | integer | default 5432 |\n| `schema` | string | required: where dbt builds, `target.schema` |\n| `sslmode` | `disable`, `require` or `verify-full` | default `verify-full` |\n\nThe keys of the static credential:\n\n| Key | |\n|---|---|\n| `password` | required: the user's password |\n| `ca` | the certificate authority of the server, PEM, one or more certificates |\n| `gitToken` | for a private git repository |\n\n- `verify-full` encrypts, and checks that the server's certificate comes from\n  a trusted authority and is for `host`. With the key `ca` exactly these\n  authorities are trusted, without it the public ones. Most managed databases\n  have a private authority: download its certificate from the provider.\n- `require` encrypts but **does not check who the server is**. `disable` does\n  not encrypt. Neither uses `ca`.\n\n### BigQuery\n\n| Field | | |\n|---|---|---|\n| `project` | string | required: the project that runs the jobs, is billed for them, and has the datasets |\n| `dataset` | string | required: where dbt builds, `target.schema` |\n| `location` | string | such as `EU` or `europe-west1`: the location of the datasets |\n| `maximumBytesBilled` | integer | bytes; BigQuery refuses a query that would bill more, and bills nothing for it. Absent: **no limit** |\n| `priority` | `interactive` or `batch` | default `interactive` |\n\n**A query costs money by the bytes it scans.** Without `maximumBytesBilled` a\nmodel can scan, and bill, any amount: set it on every node. It counts for each\nquery, not for the whole run.\n\nThe credential is the node's `gcp` one, with the scope\n`https://www.googleapis.com/auth/bigquery`. Its service account needs the\nroles **BigQuery Job User** on the project and **BigQuery Data Editor** on the\ndatasets; dbt makes a missing dataset, for which it needs BigQuery User on the\nproject. Without a `gcp` credential the node fails.\n\nA `static` credential is needed only for a private git repository: name it in\n`credential` and in the node's `credentials`, next to `gcp`.\n\n## Output\n\nAfter dbt has ended, one row per result, in dbt's order:\n\n```json\n{\"uniqueId\":\"model.shop.orders\",\"resourceType\":\"model\",\"name\":\"orders\",\"status\":\"success\",\"executionTimeSeconds\":0.42,\"message\":\"SELECT 1200\",\"rowsAffected\":1200}\n{\"uniqueId\":\"test.shop.unique_orders_id.fed79b3a6e\",\"resourceType\":\"test\",\"name\":\"unique_orders_id\",\"status\":\"fail\",\"executionTimeSeconds\":0.03,\"message\":\"Got 2 results, configured to fail if != 0\",\"failures\":2}\n```\n\n`status` is dbt's: `success`, `error`, `skipped`, `partial success` and\n`no-op` for models, seeds and snapshots; `pass`, `fail`, `warn`, `error` and\n`skipped` for tests. `message` may be `null`. `rowsAffected` is there when the\ndatabase reports it, `failures` for tests.\n\nWhat dbt prints goes to the node's log, and so does one more line for each\nresult that failed. Look there when the node failed: the node is `atomic`, and\nthe rows of a failed node are not passed on.\n\n**`message` and the log can hold values of your data**: a database error\nquotes the value that did not fit. They are not masked. Only the\ncredential's password, token and certificate are taken out.\n\n## Failures, stops and restarts\n\nThe node's exit code is dbt's: 1 when a model or a test failed, 2 when dbt\ncould not start its work (a bad project, no connection). A test with\n`severity: warn` does not fail the node.\n\nWhen the node is stopped or runs out of `timeoutMs`, dbt is interrupted: it\ncancels its running queries, and has 18 seconds for it. Then it is killed, and\na query may go on in the database. When the node's machine is lost, nothing is\ncancelled.\n\n**A node that is started again runs dbt again from the start.** Nothing\nresumes: every selected model is built again, those that were done before too.\nViews and tables come out the same. An incremental model must be written to\nbear it: give it a `unique_key`, or filter by what is in the table already\n(`is_incremental()`), or it adds rows twice. The same goes for hooks and\nsnapshots.\n\nTwo Runs at once that build the same models disturb each other: do not let a\nSchedule start one while another is running.\n\n## Limits\n\n- dbt sees none of the node's own `env` and does not read a `.env` of the\n  project, and proxy variables have no effect: pass values with `vars`.\n- dbt's experimental v2 parser is off, whatever the project's flags say.\n- Nothing but dbt's packages is installed when the node starts.\n- The project, its packages and dbt's files are on the node's disk, and are\n  removed at the end. `manifest.json` and dbt's other artifacts are not kept,\n  so `state:` selectors and `--defer` do not work.\n- Not supported yet: other databases (Snowflake, Redshift, Databricks), dbt\n  Cloud, profiles of your own, client certificates, Python models, and\n  arguments for dbt beyond the fields above.\n- The rill's `aws` need covers every bucket (`*`), and the console warns of\n  it. Name the bucket in the node's own `needs`, which replaces the rill's\n  `aws` entry:\n\n```yaml\nneeds:\n  - kind: aws\n    optional: true\n    permissions:\n      actions: [s3:GetObject, s3:ListBucket]\n      resources: [\"arn:aws:s3:::my-data\", \"arn:aws:s3:::my-data/dbt/*\"]\n```\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "project",
+      "target"
+    ],
+    "properties": {
+      "project": {
+        "title": "Project",
+        "description": "Where the dbt project is: a git repository or a bucket, not both.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "git": {
+            "title": "Git repository",
+            "description": "The project in a git repository.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url",
+              "ref"
+            ],
+            "properties": {
+              "url": {
+                "title": "URL",
+                "description": "The https:// URL of the repository, without a user or token: the token of a private one is the key gitToken of the credential.",
+                "type": "string",
+                "pattern": "^https://[^@?#]+$"
+              },
+              "ref": {
+                "title": "Branch, tag or commit",
+                "description": "What to check out; a tag or a commit stays the same when the node is started again.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "subdir": {
+                "title": "Folder",
+                "description": "The folder of the repository with dbt_project.yml; default the top.",
+                "type": "string"
+              }
+            }
+          },
+          "bucket": {
+            "title": "Bucket URL",
+            "description": "A gs:// or s3:// URL of a .zip or .tar.gz, or a prefix ending in /, with dbt_project.yml at its top.",
+            "type": "string",
+            "minLength": 1
+          },
+          "region": {
+            "title": "AWS region",
+            "description": "The region of the bucket, for s3:// URLs; default AWS_REGION from the node's env.",
+            "type": "string"
+          }
+        }
+      },
+      "target": {
+        "title": "Target",
+        "description": "The database dbt builds in; the rill writes the connection profile from it.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "title": "Database",
+            "description": "The kind of database.",
+            "enum": [
+              "postgres",
+              "bigquery"
+            ],
+            "x-enumTitles": [
+              "PostgreSQL",
+              "BigQuery"
+            ]
+          },
+          "name": {
+            "title": "Target name",
+            "description": "What target.name is in the project's code, such as prod; default runnel.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$",
+            "default": "runnel"
+          },
+          "threads": {
+            "title": "Threads",
+            "description": "How many models are built at once; default 4.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256,
+            "default": 4
+          },
+          "host": {
+            "title": "Host",
+            "description": "PostgreSQL: the server's name or address.",
+            "type": "string",
+            "minLength": 1
+          },
+          "port": {
+            "title": "Port",
+            "description": "PostgreSQL: the server's port; default 5432.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "database": {
+            "title": "Database name",
+            "description": "PostgreSQL: the database to connect to.",
+            "type": "string",
+            "minLength": 1
+          },
+          "user": {
+            "title": "User",
+            "description": "PostgreSQL: the database user; its password is the key password of the credential.",
+            "type": "string",
+            "minLength": 1
+          },
+          "schema": {
+            "title": "Schema",
+            "description": "PostgreSQL: the schema dbt builds in.",
+            "type": "string",
+            "minLength": 1
+          },
+          "sslmode": {
+            "title": "TLS",
+            "description": "PostgreSQL: verify-full checks the server's certificate, against the credential's key ca if it has one, and its name; require encrypts without checking who the server is; disable does not encrypt; default verify-full.",
+            "default": "verify-full",
+            "enum": [
+              "disable",
+              "require",
+              "verify-full"
+            ],
+            "x-enumTitles": [
+              "Off",
+              "Encrypt, do not check the server",
+              "Encrypt and check the server"
+            ]
+          },
+          "project": {
+            "title": "Google Cloud project",
+            "description": "BigQuery: the ID of the project that runs the jobs, is billed for them and has the datasets.",
+            "type": "string",
+            "pattern": "^([a-z0-9][a-z0-9.-]*\\.[a-z]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "description": "BigQuery: the dataset dbt builds in.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_]+$"
+          },
+          "location": {
+            "title": "Location",
+            "description": "BigQuery: the location of the datasets, such as EU or europe-west1.",
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9-]{0,62}$"
+          },
+          "maximumBytesBilled": {
+            "title": "Maximum bytes billed",
+            "description": "BigQuery: refuses a query that would bill more bytes than this; absent: no limit.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "priority": {
+            "title": "Priority",
+            "description": "BigQuery: batch waits for idle capacity; default interactive.",
+            "default": "interactive",
+            "enum": [
+              "interactive",
+              "batch"
+            ],
+            "x-enumTitles": [
+              "Interactive",
+              "Batch"
+            ]
+          }
+        }
+      },
+      "credential": {
+        "title": "Credential",
+        "description": "The name of the node's static credential: its keys are password and optionally ca for PostgreSQL, and gitToken for a private git repository.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+      },
+      "command": {
+        "title": "Command",
+        "description": "What dbt does; build runs seeds, models, snapshots and tests in order; default run.",
+        "default": "run",
+        "enum": [
+          "run",
+          "build",
+          "test",
+          "seed",
+          "snapshot",
+          "compile"
+        ],
+        "x-enumTitles": [
+          "Run models",
+          "Build all and test",
+          "Test",
+          "Load seeds",
+          "Take snapshots",
+          "Compile only"
+        ]
+      },
+      "select": {
+        "title": "Select",
+        "description": "dbt selectors of what to run, such as orders+ or tag:daily; absent: everything.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^-]"
+        }
+      },
+      "exclude": {
+        "title": "Exclude",
+        "description": "dbt selectors of what to leave out.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^-]"
+        }
+      },
+      "vars": {
+        "title": "Variables",
+        "description": "Values for var() in the project, name to value.",
+        "type": "object",
+        "additionalProperties": true
+      },
+      "fullRefresh": {
+        "title": "Full refresh",
+        "description": "Rebuild incremental models and seeds from nothing (run, build, seed, compile); default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "failFast": {
+        "title": "Fail fast",
+        "description": "Stop at the first failure; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "deps": {
+        "title": "Install dbt packages",
+        "description": "Run dbt deps first, which downloads from the internet; absent: when the project has a packages.yml or dependencies.yml.",
+        "type": "boolean"
+      },
+      "timeoutMs": {
+        "title": "Timeout (ms)",
+        "description": "Interrupts dbt and fails the node after this long, the fetch of the project included; default 0, no timeout.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 31536000000,
+        "default": 0
+      }
+    }
+  }
+}

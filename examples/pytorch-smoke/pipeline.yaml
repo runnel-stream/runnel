@@ -1,0 +1,89 @@
+# A smoke run for the pytorch rill on a spot GPU: about ten minutes of
+# slow steps, a checkpoint every 150 s mirrored to the bucket, one small
+# package from PyPI. Delete the node's pod once a checkpoint is in the
+# bucket: the next pod must log "starting at step N" with N above 0.
+#
+# Start it with params {"job": "<a new name>", "bucket": "<bucket>"}; the
+# node gets the project's default gcp Credential, which must be able to
+# write gs://<bucket>/smoke/pytorch/.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: pytorch-smoke}
+spec:
+  params:
+    type: object
+    required: [job, bucket]
+    properties:
+      job: {type: string, minLength: 1}
+      bucket: {type: string, minLength: 1}
+  nodes:
+    - id: start
+      rill: inline@0.1.1
+      config: {value: go}
+    - id: train
+      rill: pytorch@0.1.0
+      nodeClass: gpu-t4-spot
+      resources:
+        requests: {cpu: "1", memory: 4Gi, ephemeral-storage: 10Gi}
+        limits: {memory: 4Gi, nvidia.com/gpu: 1}
+      config:
+        packages: [tqdm]
+        checkpoint: {url: "gs://{{$.bucket}}/smoke/pytorch/{{$.job}}/", syncSeconds: 60}
+        code: |
+          import glob, os, shutil, signal, sys, time
+          import torch, tqdm
+
+          STEPS, EVERY, KEEP, PAUSE = 600, 150, 3, 1.0
+          stop = False
+
+          def on_term(*_):
+              global stop
+              stop = True
+
+          signal.signal(signal.SIGTERM, on_term)
+
+          def say(*a):
+              print(*a, file=sys.stderr, flush=True)
+
+          ckpt = os.environ["RUNNEL_CHECKPOINT_DIR"]
+          cuda = torch.cuda.is_available()
+          device = "cuda" if cuda else "cpu"
+          say("torch", torch.__version__, "tqdm", tqdm.__version__, "cuda", cuda,
+              torch.cuda.get_device_name(0) if cuda else "-")
+          say("/dev/shm MiB", shutil.disk_usage("/dev/shm").total // 2**20)
+
+          model = torch.nn.Linear(256, 1).to(device)
+          opt = torch.optim.Adam(model.parameters(), lr=0.01)
+          step = 0
+          saved = sorted(glob.glob(f"{ckpt}/step-*.pt"))
+          if saved:
+              state = torch.load(saved[-1], map_location=device, weights_only=True)
+              model.load_state_dict(state["model"])
+              opt.load_state_dict(state["opt"])
+              step = state["step"]
+          say(f"starting at step {step} on {device}")
+
+          def save():
+              path = f"{ckpt}/step-{step:08d}.pt"
+              state = {"model": model.state_dict(), "opt": opt.state_dict(), "step": step}
+              torch.save(state, path + ".tmp")
+              os.replace(path + ".tmp", path)
+              for old in sorted(glob.glob(f"{ckpt}/step-*.pt"))[:-KEEP]:
+                  os.remove(old)
+              say(f"saved step {step}")
+
+          while step < STEPS and not stop:
+              x = torch.randn(4096, 256, device=device)
+              loss = ((model(x) - x.sum(dim=1, keepdim=True)) ** 2).mean()
+              opt.zero_grad()
+              loss.backward()
+              opt.step()
+              step += 1
+              if step % EVERY == 0:
+                  save()
+              time.sleep(PAUSE)
+          if stop:
+              save()
+          say(f"done at step {step}, loss {loss.item():.4f}")
+  edges:
+    - {from: start, to: train}

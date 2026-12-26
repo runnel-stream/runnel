@@ -1,0 +1,32 @@
+{
+  "name": "decompress",
+  "version": "0.1.1",
+  "category": "transform",
+  "title": "Decompress",
+  "description": "Writes its input decompressed: gzip, zlib or the first file of a zip.",
+  "input": {},
+  "docs": "# decompress\n\nDecompresses its input. By default the format is told by the first bytes:\n\n- gzip (`1f 8b`), including several gzip members one after another;\n- zlib (a deflate header);\n- zip (`PK 03 04`): the first file that is not a directory is written. A\n  zip's directory is at its end, so the whole input is spooled to a\n  temporary file first; the log names the file written.\n\nInput in none of these formats fails the node (exit 1), as does a\ntruncated or corrupt stream.\n\nThe output is not bounded: a small compressed input may decompress to\nmuch more data (a \"zip bomb\"); use it on inputs you trust.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `format` | `auto`, `gzip`, `zlib` or `zip` | default `auto` |\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "title": "Format",
+        "description": "The compression of the input; auto tells it by the first bytes; default auto.",
+        "enum": [
+          "auto",
+          "gzip",
+          "zlib",
+          "zip"
+        ],
+        "default": "auto",
+        "x-enumTitles": [
+          "Detect from the first bytes",
+          "gzip",
+          "zlib",
+          "zip (its first file)"
+        ]
+      }
+    }
+  }
+}

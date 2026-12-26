@@ -1,0 +1,37 @@
+# The kind cluster of the end-to-end tests (`make kind-up`): the API server
+# on a loopback address only (the tests refuse any other), and two nodes.
+# The control-plane runs the system (operator, coordinators, MinIO, the
+# OTLP receiver) and every test pipeline that does not ask otherwise, so it
+# registers without kubeadm's NoSchedule taint (`make kind-up` also removes
+# that taint should it be there). The worker, runnel-e2e-worker, is the node
+# the node-loss tests kill (make test-kind-nodes): it is labelled
+# runnel.stream/pool=spot and tainted runnel.stream/spot=true:NoSchedule, so
+# only pods that select and tolerate it land there. Label and taint go through
+# the kubelet's own flags, not kind's `labels:`, so that a Node object a
+# test deleted comes back with them when the kubelet registers again. kind
+# cannot add a node to a running cluster: a cluster created before the
+# worker existed is recreated once with `make kind-down kind-up`.
+# TestKindConfigWorker reads this file.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: runnel-e2e
+networking:
+  apiServerAddress: 127.0.0.1
+nodes:
+  - role: control-plane
+    # No taints: kind removes kubeadm's control-plane NoSchedule taint only
+    # from a single-node cluster, and the system and the test pipelines run
+    # here. An empty list means none; an omitted one, kubeadm's default.
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          taints: []
+  - role: worker
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "runnel.stream/pool=spot"
+            register-with-taints: "runnel.stream/spot=true:NoSchedule"

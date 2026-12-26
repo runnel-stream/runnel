@@ -1,0 +1,22 @@
+# Enrols a namespace by hand as a Runnel environment, together with the
+# label runnel.stream/environment=enabled on the namespace:
+#
+#   kubectl apply -n <namespace> -k deploy/project
+#   kubectl label namespace <namespace> runnel.stream/environment=enabled
+#
+# Apply first, then label: a labelled namespace without these bindings is
+# probed again only every 30 s.
+#
+# The objects carry no namespace: `-n` places them. They are two
+# RoleBindings: the rules live in the ClusterRoles
+# runnel-environment-operator and runnel-environment-coordinator, which
+# deploy/base ships (environment-roles.yaml). They grant the operator what
+# it needs in the namespace (node pods, the run ConfigMaps, Events on Runs)
+# and the coordinator reading pods. Secrets are not granted: an environment
+# whose pipelines use image pull secrets binds the ClusterRole
+# runnel-pull-secret-reader as well (see deploy/base/pull-secret-reader.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - operator-role.yaml
+  - coordinator-role.yaml

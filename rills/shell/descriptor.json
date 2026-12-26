@@ -1,0 +1,96 @@
+{
+  "name": "shell",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Shell",
+  "description": "Runs a bash or sh script on the input, with curl, jq, awk, git and more.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "name": "GCS read and write",
+      "optional": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ]
+    },
+    {
+      "kind": "aws",
+      "name": "S3 read and write",
+      "optional": true,
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:ListBucket",
+          "s3:DeleteObject",
+          "s3:AbortMultipartUpload"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "input": {},
+  "docs": "# shell\n\nRuns a shell script with the node's input on stdin and its output on\nstdout. The script's exit code is the node's; what it writes to stderr is\nthe node's log.\n\nKeep the rows whose amount is over 1000:\n\n```sh\njq -c 'select(.amount > 1000)'\n```\n\nDownload a file and write its lines:\n\n```sh\ncurl -fsSL --retry 3 https://example.com/events.ndjson.gz | gunzip\n```\n\nThis script reads no input, but the node still needs an incoming edge (it\nis a transform): give it one from any source, such as `inline`.\n\nCall an API for each input line, with a token from a `static` credential\nnamed `example-api`:\n\n```sh\ntoken=$(cat /runnel/credentials/example-api/token)\nwhile IFS= read -r id; do\n  curl -fsS -H \"Authorization: Bearer $token\" \"https://api.example.com/users/$id\" | jq -c .\ndone\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `script` | text | the script |\n| `shell` | `bash` or `sh` | default `bash`; `sh` is Debian's dash |\n| `args` | list of strings | the script's `$1`, `$2`, ... |\n| `env` | object | environment variables, over the node's own; not for secrets |\n| `strict` | boolean | default true: stop at the first failure (see below) |\n| `timeoutMs` | integer | stops the script and fails the node after this long; default 0, no timeout |\n\n`env` is part of the Pipeline and readable by whoever can read it: it is\nnot for secrets. Keep those in a credential (see below).\n\nTo use a param, pass it in `args` or `env` and quote the variable in the\nscript (`\"$1\"`): a param put into the script text itself is run as code.\nDeclare it as a string, since `args` and `env` take only strings.\n\nThe script starts in an empty directory of its own that it can write to,\nas a non-root user. It is removed when the node ends.\n\n## Strict mode\n\nBy default the script runs as after `set -euo pipefail` (`sh`: `set -eu`):\na command that fails, a variable that is not set and, with `bash`, a\nfailed command inside a pipe end the script and fail the node. `strict:\nfalse` turns this off; the exit code is then that of the last command.\n\nTwo things to know in strict mode:\n\n- `grep` exits 1 when no line matches, which fails the node. If that is\n  fine, write `grep pattern || [ $? -eq 1 ]`.\n- A command that stops reading early, such as `head`, can fail the one\n  before it in the pipe with exit code 141 (`bash`).\n\n## Tools\n\nThe image is Debian with `bash`, `coreutils`, `curl`, `jq`, `gawk`, `sed`,\n`grep`, `gzip`, `tar`, `unzip`, `ca-certificates`, `openssh-client` and\n`git`. Nothing is installed when the node starts, and the script cannot\ninstall packages: it is not root. If you need another tool, use an image\nof your own for the node. The `aws` and `gcloud` command lines are not in\nthe image, as they are large.\n\n## Credentials\n\nA `static` credential is a file per key:\n`/runnel/credentials/<name>/<key>`. The rill does not declare the kind, so\nthe node must, and the script reads the file as above:\n\n```yaml\nneeds:\n  - kind: static\ncredentials:\n  static: example-api\n```\n\nRead it into a variable on a line of its own: a `cat` that fails inside\nanother command's arguments does not stop the script.\n\nThe script also gets the node's `gcp` and `aws` credentials, short-lived\nand refreshed. Name a Credential per kind in the node's `credentials`. A\nnode that names none gets the project's default Credential of the kind, if\nthere is one, and otherwise runs without.\n\n| Kind | What the script sees |\n|---|---|\n| `gcp` | `/runnel/tokens/gcp`, the bare access token; `GCE_METADATA_HOST`, `GCE_METADATA_IP` and `GCE_METADATA_ROOT` for Google's libraries |\n| `aws` | `/runnel/tokens/aws`, JSON with `AccessKeyId`, `SecretAccessKey` and `SessionToken`; `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN` for Amazon's libraries |\n\nRead a token file again for each request in a long script: the token in it\nis replaced before it expires. With a `gcp` credential, a Cloud Storage\nobject is:\n\n```sh\ntoken=$(cat /runnel/tokens/gcp)\ncurl -fsS -H \"Authorization: Bearer $token\" \\\n  \"https://storage.googleapis.com/storage/v1/b/my-data/o/in%2Fa.json?alt=media\"\n```\n\nFor S3 the rills `s3-read`, `s3-list` and `s3-write` are simpler than\nsigning requests in a script.\n\nThe rill asks for storage only: the scope is `devstorage.read_write`,\nand the actions are `s3:GetObject`, `s3:PutObject`, `s3:ListBucket`,\n`s3:DeleteObject` and `s3:AbortMultipartUpload`. An `aws` Credential made\nof plain keys (`aws-keys`) cannot be narrowed: with it the script may do\nwhatever the keys may do. The `aws` need covers every bucket (`*`), so the\nconsole warns that the session allows all resources, for every node of this\nrill; name the buckets in the node's own `needs` to narrow it and end the\nwarning.\n\nFor another API, or to allow less, give the node its own `needs`. An entry\nreplaces the rill's whole entry of that kind, so repeat the actions, and\n`optional: true` if the node must also run without a credential:\n\n```yaml\nneeds:\n  - kind: gcp\n    optional: true\n    scopes: [https://www.googleapis.com/auth/bigquery]\n```\n\nThe script can read the node's own credentials (environment, token\nfiles): whoever writes it can see them.\n\n## Stops, failures and replay\n\nWhen the node is stopped, the script and the processes it started get\nSIGTERM and have 18 seconds to end; then the script is killed. A `trap`\ncan clean up. A timeout does the same, and always fails the node.\n\nExit codes 86 to 93 are reserved: a script that exits with one fails the\nnode with exit code 1, and the node's message names the real one. `curl`\nhas such codes too (92 is an HTTP/2 stream error).\n\nThe node is replayed by default after a failure, which needs the same\noutput for the same input: a script that uses the time, random numbers or\na download that can change should set the node's `recovery` to `atomic`.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "script"
+    ],
+    "properties": {
+      "script": {
+        "title": "Script",
+        "description": "The shell script: reads the input on stdin, writes the output on stdout.",
+        "type": "string",
+        "minLength": 1,
+        "x-lang": "text"
+      },
+      "shell": {
+        "title": "Shell",
+        "description": "The shell that runs the script; default bash.",
+        "enum": [
+          "bash",
+          "sh"
+        ],
+        "default": "bash",
+        "x-enumTitles": [
+          "bash",
+          "sh (dash)"
+        ]
+      },
+      "args": {
+        "title": "Arguments",
+        "description": "The script's arguments $1, $2, ...",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "env": {
+        "title": "Environment",
+        "description": "Environment variables, name to value; not for secrets, which belong in a credential.",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "strict": {
+        "title": "Strict",
+        "description": "Stops at the first failure: set -euo pipefail for bash, set -eu for sh; default true.",
+        "type": "boolean",
+        "default": true
+      },
+      "timeoutMs": {
+        "title": "Timeout (ms)",
+        "description": "Stops the script and fails the node after this long; default 0, no timeout.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 31536000000,
+        "default": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,2 @@
+{"ts":"2026-12-09T07:11:00.000000005Z","namespace":"ns","run":"r-u1","node":"a","credential":"gcs","kind":"gcp","expiry":"2026-12-09T09:00:00Z","outcome":"ok"}
+{"ts":"2026-12-09T07:12:00Z","namespace":"ns","run":"r-u1","node":"a","credential":"gcs","kind":"gcp","outcome":"denied"}

@@ -1,0 +1,218 @@
+{
+  "name": "sql",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "SQL",
+  "description": "Runs a query on PostgreSQL or MySQL, looks up each input row, or writes rows to a table.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "static",
+      "name": "Database password"
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# sql\n\nRuns SQL on a PostgreSQL or MySQL database. One node does one of three\nthings, its `mode`:\n\n- `query`: runs one statement when the node starts and writes each result\n  row as a JSON object on a line. The input is not read. The node still\n  needs an incoming edge (the rill is a transform): give it one from any\n  source, such as `inline`.\n- `lookup`: runs the query for each input row, with values from the row,\n  and writes the rows found.\n- `write`: inserts each input row into a table. It writes no output.\n\nA query over a table, its rows written to another database:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: copy-orders}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: read\n      rill: sql@0.1.0\n      credentials: {static: shop-db}\n      config:\n        driver: postgres\n        mode: query\n        credential: shop-db\n        host: shop-db.example.com\n        database: shop\n        user: reader\n        query: SELECT id, customer, total, created_at FROM orders WHERE created_at >= $1\n        params: [\"2026-12-01\"]\n    - id: write\n      rill: sql@0.1.0\n      credentials: {static: reports-db}\n      config:\n        driver: mysql\n        mode: write\n        credential: reports-db\n        host: reports-db.example.com\n        database: reports\n        user: loader\n        table: orders\n        onConflict: update\n        keyColumns: [id]\n  edges:\n    - {from: start, to: read}\n    - {from: read, to: write}\n```\n\n## Connection\n\n| Field | | |\n|---|---|---|\n| `driver` | `postgres` or `mysql` | required; `mysql` is for MariaDB too |\n| `credential` | string | required: the node's `static` credential |\n| `host` | string | with `database` and `user`; without it the key `dsn` is used |\n| `port` | integer | default 5432 (postgres), 3306 (mysql) |\n| `database`, `user` | string | required with `host` |\n| `tls` | `disable`, `require` or `verify-full` | default `verify-full`; see [TLS](#tls) |\n| `tlsServerName` | string | the name the server's certificate must have; default the host |\n| `connectionParams` | object | session settings, such as `{\"search_path\": \"sales\"}` (postgres) or `{\"lock_wait_timeout\": \"10\"}` (mysql) |\n| `connectTimeoutMs` | integer | default 30000 |\n| `statementTimeoutMs` | integer | the time one statement may take (in `write`, one batch); 0 or absent: no limit |\n\nThe password never goes into the config. It is the key `password` of a\n`static` credential the node is given, read from\n`/runnel/credentials/<credential>/password`. A credential may instead hold\na whole connection string in its key `dsn`; then leave out `host`, `port`,\n`database` and `user`:\n\n- postgres: `postgres://user:password@host:5432/database?sslmode=verify-full`\n- mysql: `user:password@tcp(host:3306)/database?tls=true`\n\nPasswords and connection strings are never logged. The password is read\nwhen the node starts.\n\n### TLS\n\n- `verify-full`, the default, encrypts, and checks that the server's\n  certificate comes from a trusted authority and is for the host.\n- `require` encrypts but **does not check who the server is**: a machine\n  in the network path can pose as the server, and read and change the\n  traffic.\n- `disable` does not encrypt: anyone in the network path can read and\n  change the traffic, and may learn the password.\n\nWithout more, `verify-full` trusts the public certificate authorities. Most\nmanaged databases have a certificate of a private authority: put its\ncertificate, which the provider offers for download, in the credential's\nkey `ca`, next to `password` or `dsn`. It is PEM, one or more certificates.\nThe server is then checked against exactly these certificates; the public\nauthorities are no longer trusted. `require` and `disable` do not use `ca`.\n\nThe certificate must have the host's name (or address) among its subject\nalternative names; a common name alone does not count. When `host` is an\naddress or a proxy that the certificate is not for, set `tlsServerName` to\na name that is in it.\n\nA connection string may have its own `sslmode` (postgres) or `tls` (mysql).\nThe config's `tls`, `verify-full` when it is not set, is the least that\nholds:\n\n- a connection string that asks for less, such as `sslmode=require` or\n  `tls=skip-verify` with `verify-full` in the config, is refused: take that\n  out of it, or set the config's `tls` to the same mode;\n- one that asks for more gets it (`sslmode=verify-ca` counts as\n  `verify-full`);\n- modes that fall back to plain text (`allow`, `prefer`, `preferred`) are\n  refused.\n\n`ca` and `tlsServerName` hold for a connection string too. One that sets\n`sslrootcert`, `sslcert` or `sslkey` is refused: use `ca`. Client\ncertificates are not supported yet.\n\n`statementTimeoutMs` counts until the last row was read, waiting for a\nslow reader downstream included. PostgreSQL is told to cancel a statement\nthat ran out of time or was stopped; MySQL sees the connection close, and\nmay go on with the statement for a while.\n\n## Mode query\n\n| Field | | |\n|---|---|---|\n| `query` | string | required: one statement |\n| `params` | array | the placeholders' values |\n\nPlaceholders are `$1`, `$2`, ... in PostgreSQL and `?` in MySQL. Rows are\nwritten as they arrive: the result is never held in memory as a whole. Two\nresult columns of one name fail the node: name one with `AS`. A statement\nwithout a result (`DELETE`, `CREATE TABLE`) runs and writes nothing.\n\n## Mode lookup\n\n| Field | | |\n|---|---|---|\n| `query` | string | required: one statement |\n| `args` | array of strings | the placeholders' values, as dot paths in the input row (`user.id`, `items.0.sku`) |\n| `emit` | `rows` or `merged` | default `rows` |\n\n```json\n{\"driver\": \"postgres\", \"mode\": \"lookup\", \"credential\": \"shop-db\",\n \"host\": \"shop-db.example.com\", \"database\": \"shop\", \"user\": \"reader\",\n \"query\": \"SELECT name, country FROM customers WHERE id = $1\",\n \"args\": [\"customer.id\"], \"emit\": \"merged\"}\n```\n\nEach result row is one output line: with `rows` the result's columns\nalone, with `merged` the input row's fields and the result's columns,\nwhich win when both have a name. An input row that finds nothing gives no\noutput line. A row without a field of `args` fails the node with its line\nnumber; `null` is sent as NULL. An array value goes to a PostgreSQL array:\n`WHERE id = ANY($1)`. Rows are looked up one after another, in order.\n\n## Mode write\n\n| Field | | |\n|---|---|---|\n| `table` | string | required: `table` or `schema.table` |\n| `columns` | array of strings | default: the keys of the first row |\n| `batchSize` | integer | rows per transaction; default 500, at most 10000 |\n| `onConflict` | `error`, `ignore` or `update` | what a row does whose key is there already; default `error` |\n| `keyColumns` | array of strings | the columns of the unique key; required for `update` |\n\nThe columns stay the same for the whole input. A row without one of them\nwrites NULL there (not the column's default), and a key that is not one of\nthem fails the node, naming the key. Table and column names are letters,\ndigits, `_` and `$`. They are quoted, so in PostgreSQL their case counts.\nValues always go as parameters, never as part of the SQL.\n\n- `update` sets the other columns of the row that is there: `ON CONFLICT\n  (keys) DO UPDATE` in PostgreSQL, which needs a unique index on exactly\n  `keyColumns`; `ON DUPLICATE KEY UPDATE` in MySQL, which takes any unique\n  key of the table.\n- `ignore` keeps the row that is there: `ON CONFLICT DO NOTHING`, or\n  `INSERT IGNORE`. MySQL's `INSERT IGNORE` also turns other errors into\n  warnings: a value that does not fit is changed to one that does. Use\n  `update` where that matters.\n\n**A row may be written more than once.** Each batch is committed on its\nown. When the node fails, is lost or is stopped, the batches before stay in\nthe table, and a node that is started again starts from its first row: it\ninserts those rows again. With `onConflict: error` that is a duplicate, or\nan error where the table has a unique key. To make a second write harmless\ngive the table a unique key and set `onConflict: update` (or `ignore`) with\n`keyColumns`. The rill does not promise exactly-once.\n\nA batch is sent when it has `batchSize` rows or 16 MiB, or when the input\nends: rows of a slow input wait for their batch. When the node is stopped,\nthe open batch is not committed.\n\n## Types\n\nWhat `query` and `lookup` write:\n\n| PostgreSQL | MySQL | JSON |\n|---|---|---|\n| `smallint`, `integer`, `bigint` | `TINYINT` to `BIGINT`, `YEAR`, `BIT` | number; a string beyond 2^53, so that no digit is lost |\n| `real`, `double precision` | `FLOAT`, `DOUBLE` | number; `NaN` and infinities are strings |\n| `numeric` | `DECIMAL` | string, every digit kept |\n| `boolean` | (`BOOLEAN` is `TINYINT`: 0 or 1) | `true` or `false` |\n| `text`, `varchar`, `uuid`, enums | `CHAR`, `VARCHAR`, `TEXT`, `ENUM`, `SET` | string |\n| `timestamptz` | `TIMESTAMP` | RFC 3339 string in UTC |\n| `timestamp` | `DATETIME` | RFC 3339 string; the column has no zone, and its time is written as if it were UTC |\n| `date` | `DATE` | `YYYY-MM-DD` |\n| `time`, `interval` | `TIME` | string, as the database writes it |\n| `json`, `jsonb` | `JSON` | the JSON itself |\n| `bytea` | `BINARY`, `VARBINARY`, `BLOB`, `GEOMETRY` | base64 string |\n| arrays of built-in types | | array |\n| any other type | | string, as the database writes it |\n\nNULL is `null`. MariaDB's `JSON` is a text column, so its values are\nstrings. Dates JSON has no form for (`infinity`, MySQL's zero\ndates) stay as the database writes them.\n\n`write` takes the same forms back: base64 for binary columns, RFC 3339 for\n`DATETIME` and `TIMESTAMP`, arrays for PostgreSQL arrays. A `json` column\ngets the row's value as it is, so a string becomes a JSON string. Objects\nand arrays for other columns are written as JSON text. In MySQL the types\nare read from the table, for which the user needs `SELECT` on it; without\nthat right values are sent unchanged.\n\n## Failures\n\nA failed statement fails the node (exit 1) with the database's error code\nand message, and the input line where there is one (in MySQL's `write`,\nthe lines of the batch). Messages quote values, so everything between a\nmessage's first and last quote is replaced by `…`, and so are numbers;\nPostgreSQL's detail and hint are left out. That hides names as well: table,\ncolumn and constraint are added where PostgreSQL reports them apart from\nthe message, and the column of a MySQL `write`. The message of an error\nthat a trigger or function raises itself (`RAISE`, `SIGNAL`) is not shown,\nonly its code. A MySQL trigger that gives its `SIGNAL` the number of\nanother error is not recognized: keep values out of such messages.\nNothing is tried again within the node.\n\nThe node is `atomic` by default: its output is passed on once it succeeds,\nand a node started again runs its statements again, on the data as it is\nthen. Set `recovery: replay` on the node to pass rows on as they are read,\nonly if the query gives the same rows in the same order each time.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "driver",
+      "mode",
+      "credential"
+    ],
+    "properties": {
+      "driver": {
+        "title": "Database",
+        "description": "The kind of database; mysql is for MariaDB too.",
+        "enum": [
+          "postgres",
+          "mysql"
+        ],
+        "x-enumTitles": [
+          "PostgreSQL",
+          "MySQL"
+        ]
+      },
+      "mode": {
+        "title": "Mode",
+        "description": "Query writes the rows of one query; lookup runs a query per input row; write inserts the input rows into a table.",
+        "enum": [
+          "query",
+          "lookup",
+          "write"
+        ],
+        "x-enumTitles": [
+          "Run one query",
+          "Look up each input row",
+          "Write rows to a table"
+        ]
+      },
+      "credential": {
+        "title": "Credential",
+        "description": "The name of the node's static credential that holds the key password, or dsn (a whole connection string), and optionally ca (the server's certificate authority, PEM).",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+      },
+      "host": {
+        "title": "Host",
+        "description": "The database server's name or address; leave out host, port, database and user to connect with the credential's key dsn.",
+        "type": "string",
+        "minLength": 1
+      },
+      "port": {
+        "title": "Port",
+        "description": "The server's port; default 5432 for PostgreSQL, 3306 for MySQL.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "database": {
+        "title": "Database name",
+        "description": "The database to connect to; required with host.",
+        "type": "string",
+        "minLength": 1
+      },
+      "user": {
+        "title": "User",
+        "description": "The database user; required with host. The password comes from the credential.",
+        "type": "string",
+        "minLength": 1
+      },
+      "tls": {
+        "title": "TLS",
+        "description": "Verify-full checks the server's certificate, against the credential's key ca if it has one, and its name; require encrypts without checking who the server is, so a machine in the path can read and change the traffic; disable does not encrypt; default verify-full.",
+        "default": "verify-full",
+        "enum": [
+          "disable",
+          "require",
+          "verify-full"
+        ],
+        "x-enumTitles": [
+          "Off",
+          "Encrypt, do not check the server",
+          "Encrypt and check the server"
+        ]
+      },
+      "tlsServerName": {
+        "title": "TLS server name",
+        "description": "The name the server's certificate must have, when the host is an address or a proxy; default the host.",
+        "type": "string",
+        "minLength": 1
+      },
+      "connectionParams": {
+        "title": "Session settings",
+        "description": "Settings made when connecting: PostgreSQL run-time parameters (search_path) or MySQL system variables (sql_mode).",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "query": {
+        "title": "Query",
+        "description": "Modes query and lookup: one SQL statement; placeholders are $1, $2, ... in PostgreSQL and ? in MySQL.",
+        "type": "string",
+        "minLength": 1,
+        "x-lang": "sql"
+      },
+      "params": {
+        "title": "Parameters",
+        "description": "Mode query: the values of the placeholders, in order.",
+        "type": "array",
+        "items": {}
+      },
+      "args": {
+        "title": "Arguments",
+        "description": "Mode lookup: the values of the placeholders, in order, as dot paths in the input row (user.id).",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "emit": {
+        "title": "Output rows",
+        "description": "Mode lookup: rows writes the result's columns; merged writes the input row's fields and the result's columns, which win; default rows.",
+        "default": "rows",
+        "enum": [
+          "rows",
+          "merged"
+        ],
+        "x-enumTitles": [
+          "Result columns",
+          "Input row and result columns"
+        ]
+      },
+      "table": {
+        "title": "Table",
+        "description": "Mode write: the table rows are inserted into, table or schema.table.",
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_$]{0,62}([.][A-Za-z_][A-Za-z0-9_$]{0,62})?$"
+      },
+      "columns": {
+        "title": "Columns",
+        "description": "Mode write: the columns written; default the keys of the first row.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]{0,62}$"
+        }
+      },
+      "batchSize": {
+        "title": "Batch size",
+        "description": "Mode write: the rows of one transaction; default 500.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 500
+      },
+      "onConflict": {
+        "title": "On conflict",
+        "description": "Mode write: what happens to a row whose key is in the table already; update or ignore make a repeated write harmless; default error.",
+        "default": "error",
+        "enum": [
+          "error",
+          "ignore",
+          "update"
+        ],
+        "x-enumTitles": [
+          "Fail",
+          "Keep the row in the table",
+          "Update the row in the table"
+        ]
+      },
+      "keyColumns": {
+        "title": "Key columns",
+        "description": "Mode write: the columns of the unique key a conflict is found by; required for on conflict update.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_$]{0,62}$"
+        }
+      },
+      "connectTimeoutMs": {
+        "title": "Connect timeout",
+        "description": "The time connecting may take, in milliseconds; 0 or absent: 30000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 30000
+      },
+      "statementTimeoutMs": {
+        "title": "Statement timeout",
+        "description": "The time one statement may take, reading its rows included (mode write: one batch), in milliseconds; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 86400000,
+        "default": 0
+      }
+    }
+  }
+}

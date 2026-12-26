@@ -1,0 +1,95 @@
+{
+  "name": "zip-list",
+  "version": "0.1.0",
+  "category": "source",
+  "title": "Zip list",
+  "description": "Writes one JSON row per file of a zip archive on an HTTP server, reading only its index by range requests.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "static",
+      "name": "Token or login",
+      "optional": true
+    }
+  ],
+  "recovery": "atomic",
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# zip-list\n\nLists a zip archive on an HTTP server and writes one JSON row per file, in\nthe order of the archive's index. Directory entries are left out.\n\n```json\n{\"url\":\"https://data.example.com/a.zip\",\"name\":\"dir/clip.mp4\",\"size\":1048576,\"compressedSize\":1040000,\"method\":\"store\",\"crc32\":\"1a2b3c4d\",\"modified\":\"2026-01-02T03:04:05Z\"}\n```\n\n`url` is the configured URL as given; `size` and `compressedSize` are in\nbytes; `method` is `store`, `deflate` or `other:<number>` (listed, though\n`zip-read` reads only store and deflate); `crc32` is 8 lowercase hex\ndigits; `modified` is RFC 3339 in UTC.\n\nOnly the index is read: a request for the size, then the archive's end\nand its central directory by range requests (1 MiB blocks), never the\nfiles. The server must support range requests: one that answers `200`\nwith the whole archive, or gives no total size, fails the node (exit 1)\nand nothing more is read.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `url` | http or https URL | the zip; required |\n| `match` | string | only names matching this glob, over the whole name (`*.mp4`, `dir/*`; `*` does not cross `/`) |\n| `headers` | object | extra request headers, never logged; not `Range`, `If-Range`, `Accept-Encoding` or `Authorization` |\n| `auth` | object | see below |\n\nA bad `match` pattern, a missing `url`, or a `url` with a user name or\npassword (use `auth`) fails the node before any request.\n\n## Auth\n\nThe secret comes from a `static` credential the node is given, as files\nunder `/runnel/credentials/<credential>/`, the same as the `http` rill:\n\n| `auth.type` | sends | files |\n|---|---|---|\n| `bearer` | `Authorization: Bearer <token>` | `<key>` (default `token`) |\n| `header` | `<auth.header>: <token>` | `<key>` (default `token`) |\n| `basic` | `Authorization: Basic ...` | `username` and `password` |\n\n`auth` needs an `https` URL.\n\n## Redirects\n\nRedirects are followed, at most 10. `auth` and `headers` are sent only to\nthe configured URL's own host: a redirect to another host (a storage host\nbehind a signed address, say) is followed without them. This differs from\n`http`, which refuses other hosts. The address the redirects end at is\nkept for the later requests; when it answers 401 or 403 (a signed address\nthat expired), the redirects are followed again from the configured URL.\n\nConnection errors, timeouts and 429, 500, 502, 503 and 504 are tried\nagain, up to 5 times per request (`Retry-After` honoured up to 60 s).\nAn archive whose size or `ETag` changes during the run fails the node.\nLogs show host and path only (no query), sizes and counts.\n\n## Example: a Queue item per file\n\nFeed the rows to a Queue (`queue-push`): each row becomes an item's\nparams. The Queue's Pipeline reads that one file with a `zip-read` node\nwhose config is:\n\n```json\n{\"url\": \"{{$.url}}\", \"member\": \"{{$.name}}\"}\n```\n\nThe node is `atomic`: its rows are passed on once it has listed the whole\nindex.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "url"
+    ],
+    "properties": {
+      "url": {
+        "title": "URL",
+        "description": "The zip archive: an http or https URL whose server supports range requests.",
+        "type": "string",
+        "pattern": "^https?://"
+      },
+      "match": {
+        "title": "Match",
+        "description": "List only files whose whole name matches this glob (path.Match syntax: *.mp4, dir/*); absent: every file.",
+        "type": "string"
+      },
+      "headers": {
+        "title": "Headers",
+        "description": "Extra request headers: name to value, sent only to the URL's own host and never logged.",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "auth": {
+        "title": "Auth",
+        "description": "Sends a secret from a static credential the node is given, only to the URL's own host; needs an https URL.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "credential",
+          "type"
+        ],
+        "properties": {
+          "credential": {
+            "title": "Credential",
+            "description": "The name of the node's static credential whose files hold the secret.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+          },
+          "type": {
+            "title": "Type",
+            "description": "How the secret is sent: Authorization Bearer, Authorization Basic (keys username and password), or a header of its own.",
+            "enum": [
+              "bearer",
+              "basic",
+              "header"
+            ],
+            "x-enumTitles": [
+              "Bearer token",
+              "Basic (username and password)",
+              "Custom header"
+            ]
+          },
+          "key": {
+            "title": "Key",
+            "description": "For bearer and header: the credential's key (file) that holds the token; default token; not for basic.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+          },
+          "header": {
+            "title": "Header",
+            "description": "For type header: the name of the header the token is sent in.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
+          }
+        }
+      }
+    }
+  }
+}

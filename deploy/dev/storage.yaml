@@ -1,0 +1,26 @@
+# The coordinator's object store: the MinIO of minio.yaml. These
+# credentials are public; never use them outside a development cluster.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runnel-storage
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+data:
+  endpoint: http://minio.runnel-system.svc:9000
+  bucket: runnel
+  region: us-east-1
+  pathStyle: "true"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: runnel-storage
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+type: Opaque
+stringData:
+  accessKeyID: runnel-dev
+  secretAccessKey: runnel-dev-secret

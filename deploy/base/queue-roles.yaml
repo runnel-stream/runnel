@@ -1,0 +1,42 @@
+# The queue API of the coordinator (/queue/v1 on its API port) lets whoever
+# may use the subresource queues/items of a Queue push items to it (create)
+# and read its items and counts (get); requeue takes update and drop takes
+# delete. Runnel binds these ClusterRoles to nobody: a project grants them in
+# its own namespace, for example:
+#
+#   apiVersion: rbac.authorization.k8s.io/v1
+#   kind: RoleBinding
+#   metadata:
+#     name: runnel-queue-pusher
+#     namespace: team-a            # the project's namespace
+#   roleRef:
+#     apiGroup: rbac.authorization.k8s.io
+#     kind: ClusterRole
+#     name: runnel-queue-pusher     # or runnel-queue-admin
+#   subjects:
+#     - kind: ServiceAccount
+#       name: ingest
+#       namespace: team-a
+#
+# The binding covers every Queue of that namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-queue-pusher
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [runnel.stream]
+    resources: [queues/items]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-queue-admin
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [runnel.stream]
+    resources: [queues/items]
+    verbs: [create, get, update, delete]

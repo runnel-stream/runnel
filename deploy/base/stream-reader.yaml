@@ -1,0 +1,31 @@
+# The read API of the coordinator (/read/v1 on its API port) serves the
+# streams and checkpoints of a Run to whoever may get the subresource
+# runs/streams of that Run. Runnel binds this ClusterRole to nobody: a
+# project grants it in its own namespace, for example:
+#
+#   apiVersion: rbac.authorization.k8s.io/v1
+#   kind: RoleBinding
+#   metadata:
+#     name: runnel-stream-reader
+#     namespace: team-a            # the project's namespace
+#   roleRef:
+#     apiGroup: rbac.authorization.k8s.io
+#     kind: ClusterRole
+#     name: runnel-stream-reader
+#   subjects:
+#     - kind: Group
+#       name: team-a-analysts
+#       apiGroup: rbac.authorization.k8s.io
+#
+# The binding lets its subjects read every stream of every Run of that
+# namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-stream-reader
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [runnel.stream]
+    resources: [runs/streams]
+    verbs: [get]

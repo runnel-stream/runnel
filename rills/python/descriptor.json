@@ -1,0 +1,65 @@
+{
+  "name": "python",
+  "version": "0.1.2",
+  "category": "transform",
+  "title": "Python",
+  "description": "Runs a Python script on the input, with pip packages from the config.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "name": "GCS read and write",
+      "optional": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ]
+    },
+    {
+      "kind": "aws",
+      "name": "S3 read and write",
+      "optional": true,
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:ListBucket",
+          "s3:DeleteObject",
+          "s3:AbortMultipartUpload"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "input": {},
+  "docs": "# python\n\nRuns a Python 3.12 script with the node's input on stdin and its output on\nstdout. The script's exit code is the node's; what it writes to stderr is\nthe node's log.\n\n```python\nimport json, sys\nfor line in sys.stdin:\n    row = json.loads(line)\n    row[\"total\"] = row[\"price\"] * row[\"qty\"]\n    sys.stdout.write(json.dumps(row) + \"\\n\")\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `code` | Python | the script |\n| `packages` | list of strings | installed with pip into a venv before the script starts |\n\nA package is a name with optional extras and version specifiers:\n`requests`, `pandas>=2,<3`, `Flask[async]~=3.0`. URLs, paths, environment\nmarkers (`; ...`) and pip options are refused, so packages come from the\npackage index the image's pip uses (PyPI unless the cluster sets\n`PIP_INDEX_URL`). Packages are installed on every start of the node, which\ntakes time and needs network access to the index; pin versions so that a\nrestarted node gets the same ones.\n\nThe script runs as a non-root user; the venv is in the temporary\ndirectory.\n\n## Cloud storage\n\nThe script gets the node's `gcp` and `aws` credentials, short-lived and\nrefreshed; Google's and Amazon's libraries find them by themselves. Name a\nCredential per kind in the node's `credentials`. A node that names none\ngets the project's default Credential of the kind, if there is one, and\notherwise runs without. The libraries may then find the cluster node's own\ncloud identity (instance metadata), if the cluster lets pods reach it;\nnaming a Credential is what makes the access the node's own.\n\nWith `packages: [\"google-cloud-storage\"]`:\n\n```python\nfrom google.cloud import storage\nbucket = storage.Client().bucket(\"my-data\")\ntext = bucket.blob(\"in/a.json\").download_as_text()\nbucket.blob(\"out/a.json\").upload_from_string(text)\n```\n\nIf the client cannot find a project, pass it:\n`storage.Client(project=\"my-project\")`. This happens with a\n`gcp-impersonate` Credential whose service account is not under\n`*.iam.gserviceaccount.com`: it gives no project id.\n\nWith `packages: [\"boto3\"]`:\n\n```python\nimport boto3\ns3 = boto3.client(\"s3\", region_name=\"eu-west-1\")\ntext = s3.get_object(Bucket=\"my-data\", Key=\"in/a.json\")[\"Body\"].read()\ns3.put_object(Bucket=\"my-data\", Key=\"out/a.json\", Body=text)\n```\n\nPods get no AWS region by themselves: give it in the code, as here, or set\n`AWS_DEFAULT_REGION` in the node's `env`. (boto3 does not read\n`AWS_REGION`, which other AWS SDKs and the S3 rills use.)\n\nThe rill asks for storage only: the scope is `devstorage.read_write`,\nand the actions are `s3:GetObject`, `s3:PutObject`, `s3:ListBucket`,\n`s3:DeleteObject` and `s3:AbortMultipartUpload`. An `aws` Credential made\nof plain keys (`aws-keys`) cannot be narrowed: with it the script may do\nwhatever the keys may do.\n\nThe `aws` need covers every bucket (`*`), so the console warns that the\nsession allows all resources, for every node of this rill; name the\nbuckets in the node's own `needs` to narrow it and end the warning.\n\nFor another API, or to allow less, give the node its own `needs`. An entry\nreplaces the rill's whole entry of that kind, so repeat the actions, and\n`optional: true` if the node must also run without a credential. One\nbucket only (`s3:ListBucket` needs the bucket itself, the other actions\nits objects):\n\n```yaml\nneeds:\n  - kind: aws\n    optional: true\n    permissions:\n      actions: [s3:GetObject, s3:PutObject, s3:ListBucket, s3:DeleteObject, s3:AbortMultipartUpload]\n      resources: [\"arn:aws:s3:::my-data\", \"arn:aws:s3:::my-data/*\"]\n```\n\nAn optional `aws` entry without actions gets no credential from a project\ndefault that assumes a role; if the node names such a Credential, the\nPipeline is invalid.\n\nBigQuery instead of storage:\n\n```yaml\nneeds:\n  - kind: gcp\n    optional: true\n    scopes: [https://www.googleapis.com/auth/bigquery]\n```\n\nThe script can read the node's own credentials (environment, token\nfiles): whoever writes it can see them. So can the packages it installs,\nwhen they are installed and when they are imported: install only packages you trust.\n\nThe node is replayed by default after a failure, which needs the same\noutput for the same input: a script that uses the time or random numbers\nshould set the node's `recovery` to `atomic`.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "code"
+    ],
+    "properties": {
+      "code": {
+        "title": "Code",
+        "description": "The Python 3.12 script: reads the input on stdin, writes the output on stdout.",
+        "type": "string",
+        "minLength": 1,
+        "x-runnel-editor": "python",
+        "x-lang": "text"
+      },
+      "packages": {
+        "title": "Packages",
+        "description": "Installed with pip into a venv before the script starts: names with optional extras and version specifiers, such as pandas>=2,<3.",
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?(\\[[A-Za-z0-9._, -]+\\])?(\\s*(===|==|!=|~=|<=|>=|<|>)\\s*[A-Za-z0-9.*+!_-]+(\\s*,\\s*(===|==|!=|~=|<=|>=|<|>)\\s*[A-Za-z0-9.*+!_-]+)*)?$"
+        }
+      }
+    }
+  }
+}

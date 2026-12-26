@@ -1,0 +1,53 @@
+# The credential broker's identity and its cluster-wide rights; its
+# Secret reads are in runnel-credentials only (credentials-namespace.yaml).
+# Its Deployment, Service and PodDisruptionBudget are in broker.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runnel-broker
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-broker
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  # It reads one object at a time, straight from the API server (no cache):
+  # get only, no list, no watch.
+  #
+  # Credentials to mint from; their status records the last mint and
+  # failure.
+  - apiGroups: [runnel.stream]
+    resources: [credentials, runs]
+    verbs: [get]
+  - apiGroups: [runnel.stream]
+    resources: [credentials/status]
+    verbs: [update]
+  # A caller's pod (its uid, Run and node labels), its Run (live, frozen
+  # credential choices; above) and the namespace's project.
+  - apiGroups: [""]
+    resources: [pods, namespaces]
+    verbs: [get]
+  # The pods' projected tokens (audience runnel-broker).
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runnel-broker
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runnel-broker
+subjects:
+  - kind: ServiceAccount
+    name: runnel-broker
+    namespace: runnel-system

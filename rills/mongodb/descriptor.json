@@ -1,0 +1,211 @@
+{
+  "name": "mongodb",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "MongoDB",
+  "description": "Reads documents of a MongoDB collection as rows, or inserts, upserts or deletes documents by the input rows.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "static",
+      "name": "MongoDB login or certificates",
+      "optional": true
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# mongodb\n\nReads a MongoDB collection, or writes to one. One node does one of five\nthings, its `mode`:\n\n- `find`: writes a JSON row per document that a query finds;\n- `aggregate`: writes a row per document that an aggregation gives;\n- `insert`: adds each input row as a document;\n- `upsert`: replaces or updates the document with the row's key, and adds it\n  if there is none;\n- `delete`: deletes the document with the row's key.\n\nThe rill is a transform, so every mode needs an incoming edge. `find` and\n`aggregate` use nothing of that input, but read it to its end before they\nask the server: they see what the nodes before them wrote. Give them one from\nany source, such as `inline`. The writing modes pass their rows on unchanged.\n\n## Connection\n\n| Field | | |\n|---|---|---|\n| `mode` | `find`, `aggregate`, `insert`, `upsert` or `delete` | required |\n| `hosts` | array of strings | required: one or more servers, each `host:port` |\n| `srv` | boolean | `hosts` is one mongodb+srv name without a port, as MongoDB Atlas gives; default false |\n| `replicaSet` | string | the replica set's name |\n| `database`, `collection` | string | required |\n| `tls` | boolean | connect with TLS; default false, always on with `srv` |\n| `credential` | string | the node's `static` credential |\n| `authSource` | string | the database that has the user; default `admin` |\n| `allowPlaintextAuth` | boolean | allow a login without `tls`, if the credential allows it too; default false |\n| `connectTimeoutMs` | integer | the time finding a server and logging in may take; default 30000 |\n| `timeoutMs` | integer | the time the whole node may take, after which it fails; 0 or absent: no limit |\n\nThere is no field for a connection string: write its parts into these fields.\n\nThe credential's keys, read when the node starts:\n\n| Key | |\n|---|---|\n| `username`, `password` | the login |\n| `hosts` | required with a password or `clientKey`: the servers this credential is for, each `host:port` (with `srv` the SRV name, without a port), with commas or line ends between them; or `*`, alone, for any |\n| `ca` | with `tls`: the PEM of the authority that signed the servers' certificates, if it is a private one; it replaces the public ones |\n| `clientCert`, `clientKey` | with `tls`: a client certificate and its unencrypted key in PEM |\n| `allowPlaintext` | `true` allows a login without `tls` |\n\n**A login needs the key `hosts`.** Every entry of the config's `hosts` must be\nin that list, or the node fails before it connects to any; it fails too when\nthe key is missing. Otherwise whoever may edit a Pipeline that uses the\ncredential could name a server of their own and be sent the login.\n\n**The list must have every member of a replica set**, at the address the set\nhas for it (`rs.conf()` shows it), since the node also logs in to members that\nthe config does not name. It does not connect to a member that is not in the\nlist, and names it in the log; if that is the primary, the node fails. With\n`srv` the servers that DNS has for the listed name are allowed with it. The\nnode must also be able to reach all of them.\n\nWith `tls` the servers' certificates and names are always checked; there is no\nway to turn that off. **Without `tls` anyone in the network path can read the\ndocuments**, so a login without it is refused unless both the config has\n`allowPlaintextAuth: true` and the credential has the key `allowPlaintext` with\nthe content `true`. A credential with `ca` or `clientCert` is never used\nwithout `tls`. With `authSource: $external` the client certificate is the login\n(X.509).\n\nThe password and the key are never logged; a password of fewer than 6\ncharacters cannot be taken out of messages, and the log warns of it.\n\n## Rows and types\n\nRows are relaxed [Extended JSON](https://www.mongodb.com/docs/manual/reference/mongodb-extended-json/),\nboth ways and in the config: what JSON has no type for is an object.\n\n```json\n{\"_id\":{\"$oid\":\"6950f1c2a4b0c8d9e0f1a2b3\"},\"at\":{\"$date\":\"2026-12-26T12:00:00Z\"},\"total\":12.5,\"items\":[{\"sku\":\"a\",\"n\":2}]}\n```\n\n- A whole number is stored with 32 bits if it fits and with 64 if not; `1.0`\n  is a double. Write `{\"$numberLong\": \"5\"}` or `{\"$numberDecimal\": \"0.10\"}`\n  for another type. **A text is not a date or an id**: a row with\n  `\"_id\": \"6950f1c2a4b0c8d9e0f1a2b3\"` does not find the document whose `_id`\n  is that ObjectId.\n- Not all types come back as they went: a 64-bit number that fits in 32 bits is\n  read as a plain number, so written again it has 32 bits. Of a `$date`, what\n  is below a millisecond is dropped.\n- A row that has a field twice, at any depth, fails the node.\n- A whole number beyond 64 bits fails the node, since it would be rounded.\n- A document has at most 16 MiB, a row 32 MiB and 1,000,000 values.\n\n## Mode find\n\n| Field | | |\n|---|---|---|\n| `filter` | object | which documents; absent: all |\n| `projection` | object | which fields |\n| `sort` | array | one field each: `[{country: 1}, {age: -1}]` |\n| `limit` | integer | at most so many documents; 0 or absent: no limit |\n| `maxRows` | integer | **fail** when there are more documents than this; 0 or absent: no limit |\n| `batchSize` | integer | how many documents to fetch at a time; default 1000 |\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: orders-to-bucket}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: read\n      rill: mongodb@0.1.0\n      credentials: {static: mongo}\n      config:\n        mode: find\n        srv: true\n        hosts: [cluster0.abcde.mongodb.net]\n        credential: mongo\n        database: shop\n        collection: orders\n        filter: {status: paid, at: {$gte: {$date: \"2026-12-01T00:00:00Z\"}}}\n        sort: [{at: 1}]\n        maxRows: 1000000\n    - id: store\n      rill: gcs-write@0.1.2\n      credentials: {gcp: my-data-writer}\n      config: {bucket: my-data, object: orders.ndjson}\n  edges:\n    - {from: start, to: read}\n    - {from: read, to: store}\n```\n\n**Runnel does not keep the order of an object's keys**: it sorts them. So\n`sort` takes a list, and an object with several fields is refused. To compare\na nested object use paths (`{\"customer.id\": 7}`), not the whole object, whose\norder counts for MongoDB.\n\n**A server drops a query from which nothing is fetched for 10 minutes** (error\n43). If a later node is so slow that it needs longer for a batch, set a smaller\n`batchSize`.\n\n## Mode aggregate\n\n| Field | | |\n|---|---|---|\n| `pipeline` | array or string | required: the stages, or a text that holds them as JSON |\n| `allowWrite` | boolean | allow the stages `$out` and `$merge`, which write to a collection; default false |\n| `maxRows`, `batchSize` | integer | as for `find` |\n\nA `$sort`, a `sortBy` or the `sort` of a `$search` with several fields needs its order, so it is refused in\na list; write the pipeline as a text then:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: top-customers}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: top\n      rill: mongodb@0.1.0\n      config:\n        mode: aggregate\n        hosts: [mongo.internal:27017]\n        database: shop\n        collection: orders\n        pipeline: |\n          [{\"$group\": {\"_id\": \"$customer\", \"total\": {\"$sum\": \"$total\"}}},\n           {\"$sort\": {\"total\": -1, \"_id\": 1}},\n           {\"$limit\": 100}]\n  edges:\n    - {from: start, to: top}\n```\n\nWith `$out` or `$merge` the node writes no rows, and a node started again\nruns the aggregation again.\n\n## Modes insert, upsert and delete\n\n| Field | | |\n|---|---|---|\n| `onDuplicate` | `fail` or `skip` | `insert`: what to do with a row whose `_id`, or other unique key, the collection has already; default `fail` |\n| `keyFields` | array of strings | `upsert` and `delete`, required: the fields that say which document a row is about; `customer.id` is a path |\n| `merge` | boolean | `upsert`: set the row's fields and keep the document's others; default false: replace the document |\n| `batchSize` | integer | how many rows to write at a time; default 1000 |\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: load-prices}\nspec:\n  nodes:\n    - id: prices\n      rill: s3-read@0.1.0\n      credentials: {aws: my-data-reader}\n      config: {bucket: my-data, key: prices.ndjson, region: eu-west-1}\n    - id: load\n      rill: mongodb@0.1.0\n      credentials: {static: mongo}\n      config:\n        mode: upsert\n        hosts: [mongo-1.example.com:27017, mongo-2.example.com:27017]\n        replicaSet: rs0\n        tls: true\n        credential: mongo\n        database: shop\n        collection: prices\n        keyFields: [sku]\n  edges:\n    - {from: prices, to: load}\n```\n\n- Each line of the input is a document; empty lines are left out. A line that\n  is none fails the node with its number.\n- Rows go to the server in batches, of `batchSize` rows or about 16 MiB, and\n  a batch is passed on once it is written. With large rows the node takes some\n  200 MiB of memory. **There is no transaction**: what was written before a\n  failure stays, and the log says how much.\n- **A node that is started again writes all rows again.** `upsert` and\n  `delete` bear that. `insert` does not: rows without `_id` are then there\n  twice, and rows with one fail. Give the rows an `_id` and set\n  `onDuplicate: skip`, or use `upsert`.\n- `skip` also leaves out rows that repeat the key of an earlier row, or that\n  meet another unique index, and says how many.\n- `upsert` and `delete` change one document per row, also when several have\n  the key: make an index of `keyFields`, a unique one, or each row reads the\n  whole collection. Of two rows with one key the later one stays.\n- A key that is missing, null or an array fails the node. An object with\n  operators, such as `{\"$gt\": \"\"}`, is compared as a value and never run.\n- A key also finds a document that has the value inside an array: `customer.id`\n  of 7 finds `customer: [{id: 7}, {id: 8}]`.\n- `upsert` without `merge` replaces the whole document but its `_id`: fields\n  the row lacks are gone. If a row has an `_id` that is not the stored one,\n  MongoDB refuses it.\n- With `merge` a nested object is set as a whole, and a field name with a dot\n  is refused. A new document has its fields in the server's own order, not the\n  row's; the data is the same.\n- In every writing mode but `delete` a row with a field that begins with `$`,\n  at the top, is refused.\n\n## Permissions\n\nThe user needs the role `read` on the database for `find` and `aggregate`,\nand `readWrite` for the rest.\n\n## Failures\n\nA failure (exit 1) has MongoDB's error number and its message up to where it\nwould quote a value: the log never has documents. If no server can be used\nwithin `connectTimeoutMs` the node fails and says why, such as a certificate\nthat is not trusted.\n\nWrites count once a majority of a replica set has them. **A single query or\nwrite has no time limit of its own**: only `timeoutMs` ends a node whose server\nstays connected and never answers, or never gets its majority.\n\n## Not supported\n\nKerberos, LDAP, AWS and OIDC logins, client-side encryption, transactions,\nchange streams, reading from secondaries, and making collections with options\nor indexes.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode",
+      "hosts",
+      "database",
+      "collection"
+    ],
+    "properties": {
+      "mode": {
+        "title": "Mode",
+        "description": "Find and aggregate write a row per document; insert, upsert and delete change the collection by the input rows, and pass them on.",
+        "enum": [
+          "find",
+          "aggregate",
+          "insert",
+          "upsert",
+          "delete"
+        ],
+        "x-enumTitles": [
+          "Find documents",
+          "Run an aggregation",
+          "Insert rows",
+          "Insert or update rows",
+          "Delete by rows"
+        ]
+      },
+      "hosts": {
+        "title": "Hosts",
+        "description": "One or more servers, each host:port; with srv one name without a port.",
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "srv": {
+        "title": "SRV name",
+        "description": "The host is a mongodb+srv name, as MongoDB Atlas gives: its servers are looked up in DNS, and TLS is on; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "replicaSet": {
+        "title": "Replica set",
+        "description": "The replica set's name; absent: whatever the servers say.",
+        "type": "string"
+      },
+      "database": {
+        "title": "Database",
+        "description": "The database of the collection.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "collection": {
+        "title": "Collection",
+        "description": "The collection to read or write.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "tls": {
+        "title": "TLS",
+        "description": "Connect with TLS and check the servers' certificates; default false, always on with srv.",
+        "type": "boolean",
+        "default": false
+      },
+      "credential": {
+        "title": "Credential",
+        "description": "The name of the node's static credential with the keys username and password for a login, hosts (the only servers it may be sent to, every member of a replica set), and ca, clientCert and clientKey for TLS.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+      },
+      "authSource": {
+        "title": "Login database",
+        "description": "The database that has the user; $external logs in with the client certificate; default admin.",
+        "type": "string",
+        "default": "admin"
+      },
+      "allowPlaintextAuth": {
+        "title": "Allow a login without TLS",
+        "description": "For test servers and trusted networks only, and only if the credential has the key allowPlaintext too: anyone in the network path can read the documents and change what is sent; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "connectTimeoutMs": {
+        "title": "Connect timeout",
+        "description": "The time finding a server and logging in may take, in milliseconds; 0 or absent: 30000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 30000
+      },
+      "timeoutMs": {
+        "title": "Timeout",
+        "description": "The time the whole node may take, in milliseconds, after which it fails; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "batchSize": {
+        "title": "Batch size",
+        "description": "How many rows are written, or documents fetched, at a time; 0 or absent: 1000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000,
+        "default": 1000
+      },
+      "filter": {
+        "title": "Filter",
+        "description": "Mode find: which documents, as a MongoDB query in Extended JSON; absent: all.",
+        "type": "object"
+      },
+      "projection": {
+        "title": "Projection",
+        "description": "Mode find: which fields of the documents; absent: all.",
+        "type": "object"
+      },
+      "sort": {
+        "title": "Sort",
+        "description": "Mode find: a list of one field each, 1 for ascending and -1 for descending, such as [{\"country\": 1}, {\"age\": -1}].",
+        "type": [
+          "array",
+          "object"
+        ]
+      },
+      "limit": {
+        "title": "Limit",
+        "description": "Mode find: at most so many documents; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "pipeline": {
+        "title": "Pipeline",
+        "description": "Mode aggregate: the list of stages, or a text that holds it as JSON, which keeps the order of keys.",
+        "type": [
+          "array",
+          "string"
+        ]
+      },
+      "allowWrite": {
+        "title": "Allow writing stages",
+        "description": "Mode aggregate: allow $out and $merge, which write to a collection; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "maxRows": {
+        "title": "Maximum rows",
+        "description": "Modes find and aggregate: fail when there are more documents than this; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "onDuplicate": {
+        "title": "On a duplicate key",
+        "description": "Mode insert: what to do with a row whose _id or other unique key the collection has already; default fail.",
+        "default": "fail",
+        "enum": [
+          "fail",
+          "skip"
+        ],
+        "x-enumTitles": [
+          "Fail",
+          "Skip the row"
+        ]
+      },
+      "keyFields": {
+        "title": "Key fields",
+        "description": "Modes upsert and delete: the fields, or dot paths, that say which document a row is about.",
+        "type": "array",
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "merge": {
+        "title": "Merge",
+        "description": "Mode upsert: set the row's fields and keep the document's others, instead of replacing the document; default false.",
+        "type": "boolean",
+        "default": false
+      }
+    }
+  }
+}

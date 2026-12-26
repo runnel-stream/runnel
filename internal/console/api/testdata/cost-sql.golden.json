@@ -1,0 +1,506 @@
+[
+  {
+    "name": "keys/environment",
+    "sql": "SELECT CASE WHEN line = 'project' THEN coalesce(environment, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/instanceType",
+    "sql": "SELECT coalesce(instanceType, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/line",
+    "sql": "SELECT line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/machine",
+    "sql": "SELECT coalesce(machine, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/machineGroup",
+    "sql": "SELECT coalesce(machineGroup, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/pipeline",
+    "sql": "SELECT CASE WHEN line = 'project' THEN coalesce(pipeline, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/project",
+    "sql": "SELECT CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "keys/queue",
+    "sql": "SELECT CASE WHEN line = 'project' THEN coalesce(queue, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY amount DESC, machineSeconds DESC, key LIMIT 51",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/environment",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(environment, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/instanceType",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, coalesce(instanceType, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/line",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/machine",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, coalesce(machine, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/machineGroup",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, coalesce(machineGroup, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/pipeline",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(pipeline, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/project",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1m/queue",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(queue, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/environment",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(environment, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/instanceType",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, coalesce(instanceType, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/line",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/machine",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, coalesce(machine, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/machineGroup",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, coalesce(machineGroup, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/pipeline",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(pipeline, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/project",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/queue",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(queue, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/environment",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(environment, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/instanceType",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, coalesce(instanceType, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/line",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/machine",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, coalesce(machine, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/machineGroup",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, coalesce(machineGroup, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/pipeline",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(pipeline, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/project",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1h/queue",
+    "sql": "SELECT epoch_ns(ts) // 3600000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(queue, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/environment",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(environment, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/instanceType",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, coalesce(instanceType, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/line",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/machine",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, coalesce(machine, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/machineGroup",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, coalesce(machineGroup, '(none)') AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/pipeline",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(pipeline, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/project",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/1d/queue",
+    "sql": "SELECT epoch_ns(ts) // 86400000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(queue, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "series/5m/pipeline/project-p",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, CASE WHEN line = 'project' THEN coalesce(pipeline, '(none)') ELSE 'overhead: ' || line END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' AND project = ? GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000",
+      "p"
+    ]
+  },
+  {
+    "name": "series/5m/line/line-idle",
+    "sql": "SELECT epoch_ns(ts) // 300000000000 AS bucket, line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line = ? GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000",
+      "idle"
+    ]
+  },
+  {
+    "name": "series/1m/project/top-p",
+    "sql": "SELECT epoch_ns(ts) // 60000000000 AS bucket, CASE WHEN (CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END) IN (?) THEN CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END ELSE 'other' END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL",
+    "args": [
+      "p",
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "groups/5m/line",
+    "sql": "SELECT count(*) AS groups FROM (SELECT epoch_ns(ts) // 300000000000 AS bucket, line AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL)",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "groups/1m/project/top-p",
+    "sql": "SELECT count(*) AS groups FROM (SELECT epoch_ns(ts) // 60000000000 AS bucket, CASE WHEN (CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END) IN (?) THEN CASE WHEN line = 'project' THEN coalesce(project, '(none)') ELSE 'overhead: ' || line END ELSE 'other' END AS key, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL)",
+    "args": [
+      "p",
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "totals/range",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick'",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "totals/range/project-p",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' AND project = ?",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000",
+      "p"
+    ]
+  },
+  {
+    "name": "totals/today",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick'",
+    "args": [
+      "2026-12-09 00:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "totals/today/project-p2",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' AND project = ?",
+    "args": [
+      "2026-12-09 00:00:00.000000000",
+      "2026-12-09 07:20:00.000000000",
+      "p2"
+    ]
+  },
+  {
+    "name": "totals/burn",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick'",
+    "args": [
+      "2026-12-09 07:05:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "totals/run-r1",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE run = ?",
+    "args": [
+      "r1"
+    ]
+  },
+  {
+    "name": "totals/project-p-dev",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE project = ? AND environment = ?",
+    "args": [
+      "p",
+      "dev"
+    ]
+  },
+  {
+    "name": "totals/machines",
+    "sql": "SELECT count(*) AS points, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds, arg_max(currency, ts) FILTER (WHERE amountMicros IS NOT NULL) AS currency FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick'",
+    "args": [
+      "2026-12-09 06:00:00.000000000",
+      "2026-12-09 08:00:00.000000000"
+    ]
+  },
+  {
+    "name": "firstTick",
+    "sql": "SELECT min(ts) AS first FROM cost WHERE line = 'tick'",
+    "args": []
+  },
+  {
+    "name": "tickRuns",
+    "sql": "SELECT ts, prev FROM (SELECT ts, lag(ts) OVER (ORDER BY ts) AS prev, lead(ts) OVER (ORDER BY ts) AS next FROM (SELECT DISTINCT ts FROM cost WHERE line = 'tick' AND ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS))) WHERE prev IS NULL OR next IS NULL OR ts > prev + INTERVAL 1 MINUTE ORDER BY ts LIMIT 503",
+    "args": [
+      "2026-12-09 07:00:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "burnTicks",
+    "sql": "SELECT DISTINCT ts FROM cost WHERE line = 'tick' AND ts >= CAST(? AS TIMESTAMP_NS) AND ts <= CAST(? AS TIMESTAMP_NS) ORDER BY ts DESC LIMIT 15",
+    "args": [
+      "2026-12-09 06:50:00.000000000",
+      "2026-12-09 07:20:00.000000000"
+    ]
+  },
+  {
+    "name": "machines",
+    "sql": "SELECT instanceType, spot, spotLabel, zone, machineGroup, count(DISTINCT machine) AS machines, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' GROUP BY ALL ORDER BY machineSeconds DESC, instanceType, zone, machineGroup LIMIT 200",
+    "args": [
+      "2026-12-09 06:00:00.000000000",
+      "2026-12-09 08:00:00.000000000"
+    ]
+  },
+  {
+    "name": "machines/project-p",
+    "sql": "SELECT instanceType, spot, spotLabel, zone, machineGroup, count(DISTINCT machine) AS machines, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' AND project = ? GROUP BY ALL ORDER BY machineSeconds DESC, instanceType, zone, machineGroup LIMIT 200",
+    "args": [
+      "2026-12-09 06:00:00.000000000",
+      "2026-12-09 08:00:00.000000000",
+      "p"
+    ]
+  },
+  {
+    "name": "machines/project-p-dev",
+    "sql": "SELECT instanceType, spot, spotLabel, zone, machineGroup, count(DISTINCT machine) AS machines, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND ts < CAST(? AS TIMESTAMP_NS) AND line <> 'tick' AND project = ? AND environment = ? GROUP BY ALL ORDER BY machineSeconds DESC, instanceType, zone, machineGroup LIMIT 200",
+    "args": [
+      "2026-12-09 06:00:00.000000000",
+      "2026-12-09 08:00:00.000000000",
+      "p",
+      "dev"
+    ]
+  },
+  {
+    "name": "uses",
+    "sql": "SELECT machine, max(ts) FILTER (WHERE line = 'project') AS used, min(ts) AS first FROM cost WHERE ts >= CAST(? AS TIMESTAMP_NS) AND machine IN (?, ?, ?, ?) GROUP BY ALL",
+    "args": [
+      "2026-12-09 07:03:00.000000000",
+      "m1",
+      "m2",
+      "m4",
+      "gone"
+    ]
+  },
+  {
+    "name": "queues/spent",
+    "sql": "SELECT environment, queue, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE project = ? AND environment = ? AND queue IS NOT NULL GROUP BY ALL",
+    "args": [
+      "p",
+      "dev"
+    ]
+  },
+  {
+    "name": "queues/ended",
+    "sql": "SELECT environment, queue, count(*) AS runs, CAST(sum(amount) AS BIGINT) AS amount, sum(unpricedSeconds) AS unpricedSeconds FROM (SELECT environment, queue, run, CAST(coalesce(sum(amountMicros), 0) AS BIGINT) AS amount, coalesce(sum(machineSeconds), 0) AS machineSeconds, coalesce(sum(machineSeconds) FILTER (WHERE amountMicros IS NULL), 0) AS unpricedSeconds FROM cost WHERE project = ? AND queue IS NOT NULL GROUP BY ALL) WHERE run IN (SELECT uid FROM runs WHERE endedAt >= CAST(? AS TIMESTAMP_NS)) GROUP BY ALL",
+    "args": [
+      "p",
+      "2026-12-08 19:00:00.000000000"
+    ]
+  }
+]

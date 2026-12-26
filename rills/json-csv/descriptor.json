@@ -1,0 +1,47 @@
+{
+  "name": "json-csv",
+  "version": "0.1.1",
+  "category": "transform",
+  "title": "JSON to CSV",
+  "description": "Turns rows of JSON objects into CSV records with a header line.",
+  "input": {
+    "mediaType": "application/x-ndjson"
+  },
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "text/csv"
+    }
+  ],
+  "docs": "# json-csv\n\nReads rows of JSON objects and writes CSV: a header line, then one record\nper row.\n\nThe columns are `columns` from the config, or else the first row's fields\nin their order. A field of a later row that is not a column is dropped\n(the log names it once); a column a row lacks is empty.\n\nValues: a string as it is, `null` as empty, a number or boolean as\nwritten, an object or array as compact JSON. Fields are quoted when they\nhold the delimiter, a quote or a line end.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `delimiter` | one character | default `,` |\n| `header` | boolean | write the header line; default true |\n| `columns` | list of strings | the columns in order |\n\nA line that is not a JSON object fails the node (exit 1) with its line\nnumber.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "delimiter": {
+        "title": "Delimiter",
+        "description": "The one character between fields; default a comma.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1,
+        "default": ","
+      },
+      "header": {
+        "title": "Header",
+        "description": "Write a header line of the column names first; default on.",
+        "type": "boolean",
+        "default": true
+      },
+      "columns": {
+        "title": "Columns",
+        "description": "The columns in order; absent: the first row's fields in their order.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      }
+    }
+  }
+}

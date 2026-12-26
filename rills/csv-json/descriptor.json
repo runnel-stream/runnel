@@ -1,0 +1,47 @@
+{
+  "name": "csv-json",
+  "version": "0.1.1",
+  "category": "transform",
+  "title": "CSV to JSON",
+  "description": "Turns CSV into one JSON row per record.",
+  "input": {
+    "mediaType": "text/csv"
+  },
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# csv-json\n\nReads CSV (RFC 4180: quoted fields may hold the delimiter, quotes and line\nends) and writes one JSON row per record.\n\n- With a header (the default), each record becomes an object keyed by the\n  header's names, in their order: `{\"id\":\"1\",\"name\":\"Ann\"}`.\n- With `columns`, those names are used; with `header` true the file's\n  first record is skipped.\n- With `header: false` and no `columns`, each record becomes an array of\n  strings: `[\"1\",\"Ann\"]`.\n\nValues stay strings. A byte order mark at the start is dropped.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `delimiter` | one character | default `,`; `\\t` for TSV |\n| `header` | boolean | the first record names the fields; default true |\n| `columns` | list of strings | the field names, instead of the header |\n\nEvery record must have as many fields as the first one (or as `columns`);\none that does not fails the node (exit 1) with its line number. So does a\nheader with an empty or repeated name: give `columns` then.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "delimiter": {
+        "title": "Delimiter",
+        "description": "The one character between fields; a tab for TSV; default a comma.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1,
+        "default": ","
+      },
+      "header": {
+        "title": "Header",
+        "description": "The first record names the fields; with Columns it is skipped; default on.",
+        "type": "boolean",
+        "default": true
+      },
+      "columns": {
+        "title": "Columns",
+        "description": "The field names, used instead of the header; without them and without a header each record is an array of strings.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      }
+    }
+  }
+}

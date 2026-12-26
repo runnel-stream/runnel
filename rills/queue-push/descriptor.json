@@ -1,0 +1,60 @@
+{
+  "name": "queue-push",
+  "version": "0.1.1",
+  "category": "sink",
+  "title": "Queue push",
+  "description": "Pushes each input row as an item of a Queue.",
+  "recovery": "atomic",
+  "input": {},
+  "docs": "# queue-push\n\nPushes each line of its input as an item of a Queue, with the same client\nas `runnel queue push -f -`, connected the way that tool connects inside a\npipeline's pod (the pod's token for the coordinator, the pod's namespace\nunless `namespace` names another).\n\n- By default a line is a JSON object: the item's params. With `param`, a\n  line is plain text, the value of that parameter.\n- An item's key is the SHA-256 of its line, so pushing the same lines\n  again (a restarted node) queues nothing new; `keyField` takes the key\n  from a top-level field instead, and `noKeys` gives each line a random\n  key.\n- Items go out in batches: when a batch fills, or the input has been\n  quiet for a second.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `queue` | string | the Queue's name; required |\n| `namespace` | string | the Queue's namespace; default the pod's |\n| `param` | string | a line is the value of this parameter |\n| `keyField` | string | the key is this field of the line; not with `param` |\n| `noKeys` | boolean | a random key per line |\n| `wait` | boolean | then wait until the queue is idle and fail when an item of this push failed |\n| `waitTimeout` | duration | with `wait`: stop waiting after this long (`30m`) and fail |\n\nThe pod's service account must hold `runnel-queue-pusher` in the queue's\nnamespace: set the node's `serviceAccountName`. A bad line, a refused\nitem, or an unreachable coordinator fails the node (exit 1); the push's\nsummary is in the log.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "queue"
+    ],
+    "properties": {
+      "queue": {
+        "title": "Queue",
+        "description": "The name of the Queue the items are pushed to.",
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+      },
+      "namespace": {
+        "title": "Namespace",
+        "description": "The Queue's namespace; absent: the pod's.",
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+      },
+      "param": {
+        "title": "Parameter",
+        "description": "A line is plain text, the value of this parameter; absent: a line is a JSON object, the item's params.",
+        "type": "string",
+        "minLength": 1
+      },
+      "keyField": {
+        "title": "Key field",
+        "description": "Take each item's key from this top-level field of the line; absent: the SHA-256 of the line; not with Parameter or No keys.",
+        "type": "string",
+        "minLength": 1
+      },
+      "noKeys": {
+        "title": "No keys",
+        "description": "Give each line a random key, so pushing the same lines again queues them again; default off.",
+        "type": "boolean",
+        "default": false
+      },
+      "wait": {
+        "title": "Wait",
+        "description": "After the last line, wait until the queue is idle and fail when an item of this push failed; default off.",
+        "type": "boolean",
+        "default": false
+      },
+      "waitTimeout": {
+        "title": "Wait timeout",
+        "description": "With Wait: stop waiting after this long and fail, a duration such as 30m; absent: no limit.",
+        "type": "string"
+      }
+    }
+  }
+}

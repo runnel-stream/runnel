@@ -1,0 +1,192 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runnel-coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-coordinator
+    app.kubernetes.io/part-of: runnel
+spec:
+  # Each replica holds a Lease in runnel-system; the live Leases are the
+  # membership and each run is owned by one member. A new pod joins before
+  # an old one leaves, which deletes its Lease and hands its runs over.
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-coordinator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runnel-coordinator
+        app.kubernetes.io/part-of: runnel
+      # Prometheus' usual pod discovery; the endpoint is plain HTTP, and the
+      # NetworkPolicy admits only namespaces labelled runnel.stream/scrape=enabled.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8046"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: runnel-coordinator
+      # On SIGTERM: delete the Lease (at most 3 s), evict every run (at most
+      # 10 s), shut down (at most 10 s), push the last telemetry (at most
+      # 5 s): 28 s of the 30.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: coordinator
+          image: runnel-coordinator:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --kube
+            - --listen=:8044
+            - --api-listen=:8045
+            # The serving certificate the operator issues; the pod waits in
+            # ContainerCreating until the operator has written the Secret.
+            - --tls-dir=/var/run/secrets/runnel-tls
+            - --s3-endpoint=$(S3_ENDPOINT)
+            - --s3-bucket=$(S3_BUCKET)
+            - --s3-region=$(S3_REGION)
+            - --s3-path-style=$(S3_PATH_STYLE)
+            # The shim port opens only after the object store answers, which
+            # is waited for this long; the startup probe below must outlast
+            # it (the deploy test checks).
+            - --store-wait=2m
+            # Parallel nodes (the defaults, stated here to be tuned): how
+            # long released input waits before a short batch is cut, and how
+            # long a batch stays leased after its replica's session ended,
+            # which is also how long a coordinator that loaded a run holds
+            # back every cut, uncommitted batch (unless its holder claims it
+            # or a pod failure is charged to it).
+            - --batch-age=1s
+            - --batch-lease-grace=30s
+            # The process metrics in Prometheus text format, plain HTTP,
+            # path /metrics (the default address, stated for the port below).
+            - --metrics-listen=:8046
+            # One cache of segments and parallel nodes' parts for the whole
+            # process (the default, stated to be tuned); the memory request
+            # below covers it. Appended last: an overlay patches args by
+            # index.
+            - --segment-cache-bytes=256Mi
+            # The container's memory limit (below), so that the Go collector
+            # keeps the heap under 90 % of it. Appended last, as above.
+            - --memory-limit=$(MEMORY_LIMIT)
+            # Retention (the defaults, stated to be tuned): how often the runs
+            # whose retention has passed are deleted, how often run
+            # directories nobody reported as ended are given a due time, and
+            # how long such a run is kept when its Run records none. Appended
+            # last, as above.
+            - --retention-sweep=10m
+            - --retention-adopt=24h
+            - --retention-default=168h
+            # How often old checkpoints are deleted and, for a pipeline with
+            # retention.trimConsumed, consumed input is trimmed (the default,
+            # stated to be tuned). Appended last, as above.
+            - --trim-interval=1m
+          env:
+            # The membership Lease is named after the pod, owned by it and
+            # announces its IP with the ports of --listen and --api-listen.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: POD_UID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.uid}
+            - name: POD_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+            - name: S3_ENDPOINT
+              valueFrom:
+                configMapKeyRef: {name: runnel-storage, key: endpoint}
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef: {name: runnel-storage, key: bucket}
+            - name: S3_REGION
+              valueFrom:
+                configMapKeyRef: {name: runnel-storage, key: region}
+            - name: S3_PATH_STYLE
+              valueFrom:
+                configMapKeyRef: {name: runnel-storage, key: pathStyle}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: runnel-storage, key: accessKeyID}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: runnel-storage, key: secretAccessKey}
+            # limits.memory in bytes, for --memory-limit.
+            - name: MEMORY_LIMIT
+              valueFrom:
+                resourceFieldRef: {resource: limits.memory}
+          ports:
+            - name: shim
+              containerPort: 8044
+            - name: api
+              containerPort: 8045
+            - name: metrics
+              containerPort: 8046
+          # The shim port opens once the object store has answered, after at
+          # most --store-wait (2m) plus one 30 s probe attempt: 5 s x 36 =
+          # 3 min covers that. Liveness and readiness start only after it.
+          startupProbe:
+            tcpSocket:
+              port: shim
+            periodSeconds: 5
+            failureThreshold: 36
+          # Ready once the Run cache has synced and the Lease is written
+          # (the shim port is open before the API); alive while the shim
+          # port accepts. A later failure of the API server does not make
+          # it unready.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: api
+              scheme: HTTPS
+          livenessProbe:
+            tcpSocket:
+              port: shim
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: tls
+              mountPath: /var/run/secrets/runnel-tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: runnel-coordinator-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: runnel-coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/name: runnel-coordinator
+    app.kubernetes.io/part-of: runnel
+spec:
+  selector:
+    app.kubernetes.io/name: runnel-coordinator
+  ports:
+    - name: shim
+      port: 8044
+      targetPort: shim
+    - name: api
+      port: 8045
+      targetPort: api

@@ -1,0 +1,41 @@
+{
+  "name": "random",
+  "version": "0.1.1",
+  "category": "source",
+  "title": "Random",
+  "description": "Writes random bytes or random lines, a count of them or until stopped.",
+  "docs": "# random\n\nA source of random data for trying pipelines and measuring them.\n\n- `mode: \"lines\"` writes lines of 32 hex digits (16 random bytes each).\n- `mode: \"bytes\"` writes raw random bytes.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `mode` | `\"bytes\"` or `\"lines\"` | required |\n| `count` | integer | how many bytes or lines; absent: until the Run is stopped |\n| `rate` | `\"N/s\"`, `\"N/m\"` or `\"N/h\"` | at most N bytes or lines per second, minute or hour; absent: as fast as they are read |\n\n```json\n{\"mode\": \"lines\", \"count\": 1000, \"rate\": \"100/s\"}\n```\n\nThe data differs on every attempt: a restarted node does not write the\nsame output again.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode"
+    ],
+    "properties": {
+      "mode": {
+        "title": "Mode",
+        "description": "Raw random bytes, or lines of 32 hex digits (16 random bytes each).",
+        "enum": [
+          "bytes",
+          "lines"
+        ],
+        "x-enumTitles": [
+          "Bytes",
+          "Lines"
+        ]
+      },
+      "count": {
+        "title": "Count",
+        "description": "How many bytes or lines to write; absent: until the Run is stopped.",
+        "type": "integer",
+        "minimum": 0
+      },
+      "rate": {
+        "title": "Rate",
+        "description": "At most N bytes or lines per second, minute or hour, written N/s, N/m or N/h; absent: as fast as they are read.",
+        "type": "string",
+        "pattern": "^[0-9.]+/[smh]$"
+      }
+    }
+  }
+}

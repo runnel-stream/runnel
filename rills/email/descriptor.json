@@ -1,0 +1,204 @@
+{
+  "name": "email",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Email",
+  "description": "Sends an email over SMTP for each input row, or one for the whole input, and passes the rows on.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "static",
+      "name": "SMTP login",
+      "optional": true
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "docs": "# email\n\nSends email over SMTP: one for each input row, or one report at the end of\nthe input. The rows are passed on unchanged, so the node can sit in the\nmiddle of a pipeline or at its end.\n\n- `mode: \"each\"` (the default): one email per input row, in order. All rows\n  are read, and every email is made, before the first is sent. A row is\n  passed on after the server accepted its email.\n- `mode: \"summary\"`: rows are passed on as they are read, and one email is\n  sent after the last. An empty input sends nothing, unless\n  `sendWhenEmpty` is `true`.\n\nA report with the rows a query found as an attachment:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: overdue-report}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: read\n      rill: sql@0.1.0\n      credentials: {static: shop-db}\n      config:\n        driver: postgres\n        mode: query\n        credential: shop-db\n        host: shop-db.example.com\n        database: shop\n        user: reader\n        query: SELECT id, customer FROM orders WHERE due < now()\n    - id: report\n      rill: email@0.1.0\n      credentials: {static: mail}\n      config:\n        host: smtp.example.com\n        credential: mail\n        from: Shop reports <reports@example.com>\n        to: [ann@example.com, Finance <finance@example.com>]\n        mode: summary\n        subject: \"{{count}} orders are overdue\"\n        text: \"The first is {{first.id}} of {{first.customer}}. All are in the attached file.\"\n        attachRows: {filename: overdue.csv, format: csv}\n  edges:\n    - {from: start, to: read}\n    - {from: read, to: report}\n```\n\n## Server and credential\n\n| Field | | |\n|---|---|---|\n| `host` | string | required: the SMTP server |\n| `security` | `starttls`, `tls` or `none` | default `starttls` |\n| `port` | integer | default 587, with `security: tls` 465 |\n| `credential` | string | the node's `static` credential; without one the rill does not log in |\n| `allowPlaintextAuth` | boolean | allow a login with `security: none`; default `false` |\n| `connectTimeoutMs` | integer | connecting, TLS and login together; default 30000, at most 600000 |\n| `timeoutMs` | integer | sending one email; default 120000, at most 600000 |\n\n- `starttls` connects in plain text and turns TLS on before anything else. A\n  server that does not offer it fails the node: nothing is sent without TLS.\n- `tls` speaks TLS from the start.\n- `none` does not protect the connection: everyone in the network path can\n  read the emails. A login is refused then, unless `allowPlaintextAuth` is\n  `true`.\n\nThe server's certificate is checked, for the name in `host`. There is no way\nto turn that off; for a private authority give the credential the key `ca`.\n\nThe keys of the credential are files under\n`/runnel/credentials/<credential>/`:\n\n| Key | |\n|---|---|\n| `username`, `password` | the login, both or neither; sent with `AUTH PLAIN` or `LOGIN` |\n| `hosts` | required with a login: the servers it is for, `host` or `host:port`, with commas or line ends between them |\n| `ca` | one or more PEM certificates to trust instead of the system's |\n\n**A credential with a login needs the key `hosts`**: without it the node fails\nbefore it connects. The config's `host` must be one of them, so that nobody who\ncan edit the Pipeline can have the password sent to a server of their own. An\nentry without a port allows every port. The entry `*` allows every server: the\nnode then logs a warning.\n\nLogins with OAuth (`XOAUTH2`) are not supported: with Gmail or Microsoft 365\nuse an app password, if your organization allows one, or a relay.\n\n## Email\n\n| Field | | |\n|---|---|---|\n| `from` | address | required; not a template |\n| `to`, `cc`, `bcc` | lists of address templates | at least one address in all, at most 100 |\n| `replyTo` | address template | |\n| `subject` | template | required; at most 500 characters |\n| `text`, `html` | templates | one or both; with both, the reader's program shows one |\n| `mode` | `each` or `summary` | default `each` |\n| `maxMessages` | integer | mode `each`: the most emails; default 100, at most 10000 |\n| `sendWhenEmpty` | boolean | mode `summary`: send the email also for an empty input; default `false` |\n| `attachRows` | object | mode `summary`: attach the input rows, see below |\n\nAn address is `ann@example.com` or `Ann Lee <ann@example.com>`. Each entry of\na list makes exactly one address. An address with characters other than ASCII\nis refused; names, subjects and bodies can have any.\n\n`maxMessages` guards against a query that finds more rows than you thought: an\ninput with more rows fails the node before any email is sent.\n\nBlank lines of the input are no rows: they send nothing and are not passed on.\n\nRows are held in memory, so their size is bounded, and more fails the node\nbefore any email is sent: in mode `each` 1 MiB for one row and 32 MiB for all,\nin mode `summary` 10 MiB for one row, and 1 MiB for one that a template reads.\nThe filled-in `text` and `html` may have 2 MiB each.\n\n## Templates\n\n`{{dot.path}}` placeholders are filled from the row (the line parsed as\nJSON), as in the `http` and `slack` rills. A placeholder whose field the row\nlacks fails the node with the line number; `null` fills in empty, an object or\narray its compact JSON. Without placeholders the rows need not be JSON.\n\nIn mode `summary` the templates read:\n\n| Placeholder | |\n|---|---|\n| `{{count}}` | the number of rows |\n| `{{first.id}}`, `{{last.day}}` | fields of the first and last row |\n| `{{rows}}` | the first 100 rows, as one JSON array; together at most 1 MiB |\n| `{{rows.0.id}}` | a field of one of those rows, counted from 0 |\n\nThere are no loops: to send a table, make it with a `js` or `python` node, or\nattach the rows. With `sendWhenEmpty` the templates read `{{count}}` and\n`{{rows}}` only.\n\nIn `html` the values are escaped, so a row cannot add markup; what the\ntemplate itself has is sent as it is. Put a row's value into a link only when\nyou trust it.\n\nA value with a line break or another control character in the subject, an\naddress, a name or the file's name fails the node, since it could add headers\nto the email. In `name <address>` a name can be any other text.\n\n```json\n{\"host\": \"smtp.example.com\", \"credential\": \"mail\",\n \"from\": \"Shop <shop@example.com>\",\n \"to\": [\"{{name}} <{{email}}>\"],\n \"subject\": \"Your order {{id}} was sent\",\n \"text\": \"Dear {{name}},\\n\\nyour order {{id}} is on its way.\",\n \"html\": \"<p>Dear {{name}},</p><p>your order <b>{{id}}</b> is on its way.</p>\"}\n```\n\n## attachRows\n\n| Field | | |\n|---|---|---|\n| `filename` | template | default `rows.ndjson` or `rows.csv` |\n| `format` | `ndjson` or `csv` | default `ndjson`: the rows as they came |\n| `escapeFormulas` | boolean | `csv`: keep a spreadsheet from running a cell as a formula; default `true` |\n\nWith `csv` the rows must be JSON objects. The columns are the fields of all\nrows, at most 10,000, in the order they first come up; values are written as\nthe `json-csv` rill does.\n\nA spreadsheet runs a cell that begins with `=`, `+`, `-` or `@` as a formula.\nSo every text and every column's name is in quotes, and gets a `'` before such\na character (also in its full-width form) at its start or right after a `;`,\n`,`, tab or line end in it, where some programs begin a new cell. A text that\nbegins with a tab or a line end gets a `'` too. Inside an object or array the\ncharacter is written as a `\\u` escape instead. Numbers stay as they are. Set\n`escapeFormulas` to `false` when a program reads the file.\n\nThe rows, and the file made of them, must not be more than 10 MiB: over that\nthe node fails and sends nothing. Many servers take emails of 10 to 25 MB, and\nthe attachment grows by a third on its way; when the server says what it\ntakes, a larger email fails before it is sent.\n\n## Failures\n\nNothing is tried again within the node, except that it connects once more\nwhen the server ended the connection between two emails. A refusal fails the\nnode (exit 1) with the server's answer, the input line and how many emails\nwere sent before. An email goes to all its recipients or to nobody: when the\nserver refuses one address, such as `to[1]`, the rill does not send the email.\nAn address can also be refused later, by the server that keeps its mailbox;\nthe answer to that goes to `from`.\n\nThe log names a recipient by its place in the config only: its address in the\nserver's answer is shown as `***`. Of the answer to a login the log has the\ncodes, such as `535 5.7.8`, and not the text.\n\nA node that is told to stop sends the email it has begun and no other. That\nemail gets at most 20 seconds more, as a pod has 30 seconds to end; one that\ntakes longer fails, and may have been sent.\n\n**An email may be sent more than once.** The node is `atomic` by default: a\nfailed node, or one whose pod is lost, starts again from its first row, so in\nmode `each` the emails sent before are sent again. In mode `summary` the one\nemail comes last, so it is sent again only when the node fails, or its pod is\nlost, after sending it. When the connection breaks after the content was sent,\nthe log says that the email may have been sent.\n\nAn email that is sent again has the same `Message-ID` as the first time, made\nof `RUNNEL_WORK_ID` and the row's number. Whether the reader sees one or two\ndepends on the system that receives them: some keep one email per\n`Message-ID`, many keep both. The rill does not promise exactly-once. Without\n`RUNNEL_WORK_ID` (a node with `recovery: checkpoint`) each email has a random\n`Message-ID`. A new Run sends new emails.\n\nDo not make a node `parallel` with `summary`: each batch of the input is a run\nof the program, with an email of its own. `maxMessages` counts per batch too. `process: worker`\ndoes not work: the rill sends once its input has ended.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host",
+      "from",
+      "subject"
+    ],
+    "properties": {
+      "host": {
+        "title": "SMTP server",
+        "description": "The server's host name or IP address; its certificate is checked for it.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "port": {
+        "title": "Port",
+        "description": "Absent: 587, with security tls 465.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "security": {
+        "title": "Security",
+        "description": "starttls fails when the server does not offer it; none sends the emails in plain text; default starttls.",
+        "default": "starttls",
+        "enum": [
+          "starttls",
+          "tls",
+          "none"
+        ],
+        "x-enumTitles": [
+          "STARTTLS (port 587)",
+          "TLS from the start (port 465)",
+          "None (trusted networks only)"
+        ]
+      },
+      "allowPlaintextAuth": {
+        "title": "Allow a login without TLS",
+        "description": "For test servers and trusted networks only: with security none, anyone in the network path can read the password; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "credential": {
+        "title": "Credential",
+        "description": "The name of the node's static credential with the keys username and password for a login, hosts (required with a login: the only servers it may be sent to), and ca for a private authority; absent: no login.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+      },
+      "from": {
+        "title": "From",
+        "description": "The sender: an address, or Name <address>; not a template.",
+        "type": "string",
+        "minLength": 1
+      },
+      "to": {
+        "title": "To",
+        "description": "Addresses, each ann@example.com or Ann <ann@example.com>; {{dot.path}} placeholders are filled from the row.",
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "cc": {
+        "title": "Cc",
+        "description": "Addresses that get a copy, as in to.",
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "bcc": {
+        "title": "Bcc",
+        "description": "Addresses that get a copy the others do not see, as in to.",
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "replyTo": {
+        "title": "Reply to",
+        "description": "The address answers go to; may hold placeholders.",
+        "type": "string"
+      },
+      "subject": {
+        "title": "Subject",
+        "description": "May hold {{dot.path}} placeholders, filled from the row, in mode summary from count, first, last and rows.",
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "title": "Text",
+        "description": "The email as plain text, with placeholders as in the subject; text or html is required, or both.",
+        "type": "string",
+        "format": "textarea"
+      },
+      "html": {
+        "title": "HTML",
+        "description": "The email as HTML, with placeholders as in the subject, whose values are escaped.",
+        "type": "string",
+        "format": "textarea"
+      },
+      "mode": {
+        "title": "Mode",
+        "description": "Each sends one email per input row; summary sends one email after the last row; default each.",
+        "enum": [
+          "each",
+          "summary"
+        ],
+        "default": "each",
+        "x-enumTitles": [
+          "One email per input row",
+          "One email at the end"
+        ]
+      },
+      "maxMessages": {
+        "title": "Maximum emails",
+        "description": "Mode each: an input with more rows fails the node before any email is sent; default 100.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 100
+      },
+      "sendWhenEmpty": {
+        "title": "Send when empty",
+        "description": "Mode summary: send the email also when the input has no rows; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "attachRows": {
+        "title": "Attach the rows",
+        "description": "Mode summary: attach the input rows as a file, at most 10 MiB.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "title": "File name",
+            "description": "May hold placeholders; default rows.ndjson or rows.csv.",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "description": "ndjson attaches the rows as they came; csv needs JSON objects; default ndjson.",
+            "enum": [
+              "ndjson",
+              "csv"
+            ],
+            "default": "ndjson",
+            "x-enumTitles": [
+              "NDJSON",
+              "CSV"
+            ]
+          },
+          "escapeFormulas": {
+            "title": "Escape formulas",
+            "description": "csv: put a ' before a text a spreadsheet would run as a formula; default true.",
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "connectTimeoutMs": {
+        "title": "Connect timeout",
+        "description": "The time connecting, TLS and login may take together, in milliseconds; 0 or absent: 30000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 30000
+      },
+      "timeoutMs": {
+        "title": "Timeout",
+        "description": "The time sending one email may take, in milliseconds; 0 or absent: 120000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 120000
+      }
+    }
+  }
+}

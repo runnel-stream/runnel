@@ -1,0 +1,9 @@
+.superpowers/
+bin/
+__pycache__/
+web/node_modules/
+internal/console/ui/dist/assets/
+local.mk
+.DS_Store
+.claude/
+.env*

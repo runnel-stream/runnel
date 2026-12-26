@@ -1,0 +1,14 @@
+# Optional: PodMonitors for clusters that run the Prometheus operator, one
+# for the coordinator and one for the operator. Not part of ../base; add it
+# to an overlay as a component:
+#
+#   components:
+#     - <path to this repository>/deploy/monitoring
+#
+# The Prometheus that selects these PodMonitors must run in a namespace
+# labelled runnel.stream/scrape=enabled, or the NetworkPolicies of ../base keep
+# it out (see ../README.md).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - podmonitors.yaml

@@ -1,0 +1,66 @@
+{
+  "name": "s3-write",
+  "version": "0.1.0",
+  "category": "sink",
+  "title": "S3 write",
+  "description": "Writes its whole input to one Amazon S3 object.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "aws",
+      "name": "S3 write",
+      "permissions": {
+        "actions": [
+          "s3:PutObject",
+          "s3:AbortMultipartUpload"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "input": {},
+  "docs": "# s3-write\n\nWrites everything it reads to one Amazon S3 object, replacing an object\nof that key. Input of up to one part (`partSizeMiB`) is one request;\nlonger input is a multipart upload, sent part by part as it arrives. The\nobject appears only once the input has ended and the upload is complete,\nso a failed or stopped node leaves no partial object (and the earlier\nobject, if any, stays). If the answer to the last request is lost, the\nnode fails although the object may have been written, whole; a re-run\nwrites the same key again. Empty input writes an empty object.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `bucket` | string | required |\n| `key` | string | the object's key; required |\n| `contentType` | string | the object's content type; default: detected from the first bytes |\n| `partSizeMiB` | 5 to 256 | the size of each part, held in memory; default 16 |\n| `region` | string | the bucket's region; default `AWS_REGION`, else `AWS_DEFAULT_REGION`; one of the three is required |\n\n```json\n{\"bucket\": \"my-data\", \"key\": \"exports/rows.ndjson\", \"contentType\": \"application/x-ndjson\", \"region\": \"eu-west-1\"}\n```\n\nS3 takes at most 10,000 parts, so the largest input is `partSizeMiB` x\n10,000: 156 GiB with the default. Longer input fails the node, naming\n`partSizeMiB`.\n\nCredentials come from the node's `aws` credential, through the AWS SDK's\ndefault chain. Its session policy allows `s3:PutObject` and\n`s3:AbortMultipartUpload`. A bucket encrypted with a customer KMS key also\nneeds `kms:GenerateDataKey` and `kms:Decrypt`: list all four actions in the\nnode's own `needs`, which replace the rill's. The log says how many bytes were written where.\n\nA node that fails or is stopped aborts its upload. One that is killed (out\nof memory, a lost machine) cannot, and S3 keeps and bills the parts of an\nunfinished upload: give the bucket a lifecycle rule with\n`AbortIncompleteMultipartUpload`.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "bucket",
+      "key"
+    ],
+    "properties": {
+      "bucket": {
+        "title": "Bucket",
+        "description": "The Amazon S3 bucket to write to.",
+        "type": "string",
+        "minLength": 3
+      },
+      "key": {
+        "title": "Key",
+        "description": "The key of the object to write; an object of that key is replaced once the upload completes.",
+        "type": "string",
+        "minLength": 1
+      },
+      "contentType": {
+        "title": "Content type",
+        "description": "The object's content type, such as application/x-ndjson; absent: detected from the first bytes.",
+        "type": "string"
+      },
+      "partSizeMiB": {
+        "title": "Part size",
+        "description": "The size of each part of the upload, held in memory, in MiB; default 16. S3 takes at most 10,000 parts.",
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 256,
+        "default": 16
+      },
+      "region": {
+        "title": "Region",
+        "description": "The bucket's AWS region; absent: AWS_REGION, else AWS_DEFAULT_REGION.",
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

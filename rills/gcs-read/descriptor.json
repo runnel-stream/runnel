@@ -1,0 +1,52 @@
+{
+  "name": "gcs-read",
+  "version": "0.1.2",
+  "category": "source",
+  "title": "GCS read",
+  "description": "Writes the content of Google Cloud Storage objects, one after another.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_only"
+      ]
+    }
+  ],
+  "docs": "# gcs-read\n\nReads Google Cloud Storage objects and writes their bytes, as they are,\none object after another (nothing is put between them).\n\nGive one of:\n\n- `object`: one object;\n- `objects`: several, in the order given;\n- `prefix`: every object whose name starts with it, in name order (names\n  ending in `/`, folder placeholders, are left out); `\"\"` is the whole\n  bucket. No object under the prefix logs so and writes nothing.\n\nA missing object fails the node (exit 1), naming it.\n\nObjects are joined byte for byte: an object whose last line lacks a\nline end merges that line with the next object's first line.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `bucket` | string | required |\n| `object` | string | an object's name |\n| `objects` | list of strings | objects' names |\n| `prefix` | string | a name prefix |\n\n```json\n{\"bucket\": \"my-data\", \"prefix\": \"exports/2026-12-10/\"}\n```\n\nCredentials come from the node's `gcp` credential (read-only storage\nscope), through the standard Google client libraries.\n\nThe node is replayed after a failure: the objects must not change while\nthe Run runs. Use `decompress` after it for `.gz` objects.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "bucket"
+    ],
+    "properties": {
+      "bucket": {
+        "title": "Bucket",
+        "description": "The Google Cloud Storage bucket to read from.",
+        "type": "string",
+        "minLength": 3
+      },
+      "object": {
+        "title": "Object",
+        "description": "The name of one object to read; give one of Object, Objects or Prefix.",
+        "type": "string",
+        "minLength": 1
+      },
+      "objects": {
+        "title": "Objects",
+        "description": "The names of several objects, read in the order given; give one of Object, Objects or Prefix.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "prefix": {
+        "title": "Prefix",
+        "description": "Read every object whose name starts with it, in name order; empty is the whole bucket; give one of Object, Objects or Prefix.",
+        "type": "string"
+      }
+    }
+  }
+}

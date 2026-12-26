@@ -1,0 +1,53 @@
+{
+  "name": "gcs-write",
+  "version": "0.1.2",
+  "category": "sink",
+  "title": "GCS write",
+  "description": "Writes its whole input to one Google Cloud Storage object.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "scopes": [
+        "https://www.googleapis.com/auth/devstorage.read_write"
+      ]
+    }
+  ],
+  "input": {},
+  "docs": "# gcs-write\n\nWrites everything it reads to one Google Cloud Storage object, replacing\nan object of that name. The input is uploaded as it arrives, in chunks;\nthe object appears only once the input has ended and the upload is\ncomplete, so a failed or stopped node leaves no partial object (and the\nearlier object, if any, stays).\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `bucket` | string | required |\n| `object` | string | the object's name; required |\n| `contentType` | string | the object's content type; default: detected from the first bytes |\n| `chunkSizeMiB` | 1 to 256 | the size of each upload request, held in memory; default 16 |\n\n```json\n{\"bucket\": \"my-data\", \"object\": \"exports/rows.ndjson\", \"contentType\": \"application/x-ndjson\"}\n```\n\nCredentials come from the node's `gcp` credential (read-write storage\nscope). The log says how many bytes were written where.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "bucket",
+      "object"
+    ],
+    "properties": {
+      "bucket": {
+        "title": "Bucket",
+        "description": "The Google Cloud Storage bucket to write to.",
+        "type": "string",
+        "minLength": 3
+      },
+      "object": {
+        "title": "Object",
+        "description": "The name of the object to write; an object of that name is replaced once the upload completes.",
+        "type": "string",
+        "minLength": 1
+      },
+      "contentType": {
+        "title": "Content type",
+        "description": "The object's content type, such as application/x-ndjson; absent: detected from the first bytes.",
+        "type": "string"
+      },
+      "chunkSizeMiB": {
+        "title": "Chunk size",
+        "description": "The size of each upload request, held in memory, in MiB; default 16.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 256,
+        "default": 16
+      }
+    }
+  }
+}

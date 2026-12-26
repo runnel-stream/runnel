@@ -1,0 +1,66 @@
+# The OTLP receiver of the kind tests: test/progs/otlpsink in the test
+# programs' image, in a namespace of its own. The coordinator and the
+# operator push their metrics and traces to its Service
+# (OTEL_EXPORTER_OTLP_ENDPOINT, set by the patches in kustomization.yaml);
+# the tests read what it received from /spans and /metrics/names with
+# `otlpsink -get` in a pod of their own. It keeps everything in memory
+# until it restarts. No NetworkPolicy selects its namespace, so every pod
+# reaches it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: runnel-otel
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otlpsink
+  namespace: runnel-otel
+  labels:
+    app.kubernetes.io/name: otlpsink
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otlpsink
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otlpsink
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: otlpsink
+          image: runnel-testprogs:dev
+          imagePullPolicy: Never
+          command: [otlpsink, -listen, ":4318"]
+          ports:
+            - name: otlp
+              containerPort: 4318
+          readinessProbe:
+            tcpSocket:
+              port: otlp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otlpsink
+  namespace: runnel-otel
+  labels:
+    app.kubernetes.io/name: otlpsink
+spec:
+  selector:
+    app.kubernetes.io/name: otlpsink
+  ports:
+    - name: otlp
+      port: 4318
+      targetPort: otlp

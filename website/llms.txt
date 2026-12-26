@@ -1,0 +1,34 @@
+# Runnel
+
+> Runnel is a cloud-agnostic pipeline engine that an AI agent can operate. It runs data and GPU pipelines as plain containers on any Kubernetes, in the user's own cloud account or on their own machine, with the user's own bucket. Status: alpha.
+
+## What it is
+- A pipeline is a graph of container nodes. A node reads records on stdin and writes records on stdout. No SDK is needed in the node's code.
+- A rill is a ready-made node with a typed config, installed once and named as `name@version`.
+- Runs, queues of work items, cron schedules and failure webhooks are built in.
+- Nodes recover when a pod or a spot machine is lost. The `pytorch` rill mirrors a checkpoint folder to GCS or S3 and restores it in the next pod.
+
+## Getting it
+- `brew install runnel-stream/tap/runnel` installs the `runnel` command-line tool (macOS and Linux, Intel and ARM).
+- `runnel up` needs only Docker: it creates a small local cluster on the machine and installs Runnel into it. `runnel down` stops it and keeps the data.
+- `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible.
+
+## Agent-first
+- Every installation serves an MCP endpoint with 44 tools: read short guides on diagnosing runs, create projects and environments, write pipelines, scan a registry and install rills, start and stop runs, wait for them, read logs, samples, traces and output records, and query run history with read-only SQL.
+- `runnel mcp --local` connects an agent to the local install.
+- An agent cannot create or read secrets or set cloud credentials. A person does that in the console.
+
+## Your data
+- The engine is installed in the user's own cluster. Records, checkpoints, logs and run history stay in the user's pods and bucket. There is no Runnel cloud the data passes through.
+- Nodes get short-lived cloud credentials minted per node. Pipelines hold no keys.
+
+## Limits, stated plainly
+- 35 rills, not hundreds of connectors. No asset lineage.
+- No third-party security audit, no compliance certificates, no hosted version.
+- The source is not public yet.
+
+## Pages
+- [Home](/): overview and comparison with Airflow, Dagster, Argo Workflows and Modal
+- [Agents](/agents): what an agent can and cannot do
+- [Your data](/security): where data and credentials live
+- [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL and MySQL, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS

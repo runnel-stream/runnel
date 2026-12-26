@@ -1,0 +1,22 @@
+Runnel
+Copyright 2026 The Runnel Authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Runnel's programs and images are built with third-party software under
+its own licences. Most of it is under the Apache-2.0, MIT, BSD or ISC
+licence; the modules are listed in the go.mod files and in
+web/package.json. The following are under other terms:
+
+- github.com/go-sql-driver/mysql (in the sql rill): Mozilla Public
+  License 2.0. Source: https://github.com/go-sql-driver/mysql
+- github.com/hashicorp/yamux (in the console's connector): Mozilla Public
+  License 2.0. Source: https://github.com/hashicorp/yamux
+- Inter (the console's text font): SIL Open Font License 1.1.
+  Source: https://github.com/rsms/inter
+- JetBrains Mono (the console's code font): SIL Open Font License 1.1.
+  Source: https://github.com/JetBrains/JetBrainsMono
+
+The images of some rills (python, dbt, shell, pytorch, face-landmarks)
+are built on base images and packages that carry their own licences,
+which are inside those images.

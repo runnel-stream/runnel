@@ -1,0 +1,50 @@
+# What the operator and the coordinator may do in an environment namespace,
+# a namespace labelled runnel.stream/environment=enabled. Runnel binds
+# neither here: a RoleBinding in the namespace grants them there, made by
+# hand with deploy/project or by the console for a project's environments.
+#
+# The operator manages node pods and the run ConfigMaps, emits Events on
+# Runs and lists the Events of a pod that waits for a machine; the coordinator reads pods. Secrets are not granted: an environment
+# whose pipelines use image pull secrets binds the ClusterRole
+# runnel-pull-secret-reader as well (see pull-secret-reader.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-environment-operator
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, create, delete]
+  # delete: a run's own ConfigMap rendered from an outdated plan is
+  # replaced before the run starts.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create, update, delete]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+  # What the cluster autoscaler said about a pod that waits for a machine:
+  # it writes core/v1 Events. Without this the wait shows the scheduler's
+  # message only.
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list]
+  # The queue dispatcher creates a Run per leased item and deletes the Runs
+  # of a Queue being deleted; the schedule controller creates a Run per
+  # fire. Reading and updating Runs is cluster-wide (operator-rbac.yaml).
+  - apiGroups: [runnel.stream]
+    resources: [runs]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-environment-coordinator
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]

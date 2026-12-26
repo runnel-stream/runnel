@@ -1,0 +1,198 @@
+{
+  "name": "bigquery",
+  "version": "0.1.1",
+  "category": "transform",
+  "title": "BigQuery",
+  "description": "Runs a BigQuery query, with an optional limit on what it bills, or loads rows into a table with one atomic job.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "scopes": [
+        "https://www.googleapis.com/auth/bigquery"
+      ]
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# bigquery\n\nWorks with Google BigQuery. One node does one of two things, its `mode`:\n\n- `query`: runs one GoogleSQL query when the node starts and writes each\n  result row as a JSON object on a line. The input is not read. The node\n  still needs an incoming edge (the rill is a transform): give it one from\n  any source, such as `inline`.\n- `load`: loads all input rows into one table with one load job: all of\n  them or none. It writes no output.\n\n**A query costs money by the bytes it scans, not by the rows it returns.**\nWithout `maximumBytesBilled` a query can scan, and bill, any amount: a\n`SELECT *` or a forgotten partition filter reads the whole table, and `LIMIT`\ndoes not make it cheaper. Set `maximumBytesBilled` on every node.\n\nA query, its rows loaded into another table:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: daily-totals}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: totals\n      rill: bigquery@0.1.1\n      credentials: {gcp: warehouse}\n      config:\n        project: my-project\n        location: EU\n        mode: query\n        query: |\n          SELECT customer, SUM(total) AS total\n          FROM `my-project.shop.orders`\n          WHERE day = @day\n          GROUP BY customer\n        params:\n          day: {type: DATE, value: \"2026-12-01\"}\n        maximumBytesBilled: 1000000000\n    - id: load\n      rill: bigquery@0.1.1\n      credentials: {gcp: warehouse}\n      config:\n        project: my-project\n        location: EU\n        mode: load\n        dataset: reports\n        table: daily_totals\n        writeDisposition: truncate\n  edges:\n    - {from: start, to: totals}\n    - {from: totals, to: load}\n```\n\n| Field | | |\n|---|---|---|\n| `project` | string | required: the ID of the project that runs the job and is billed for it |\n| `location` | string | where the job runs, such as `EU`, `US` or `europe-west1`: the location of the datasets. Default: BigQuery finds it from them. Set it: without it a `load` that is started again may load its rows twice, and outside `US` and `EU` a job whose start was not answered cannot be found and cancelled |\n| `mode` | `query` or `load` | required |\n| `timeoutMs` | integer | the time the job may take, after which it is cancelled and the node fails; 0 or absent: no limit. In `query` until the last row was written, waiting for a slow reader included; in `load` from the end of the input |\n\nCredentials come from the node's `gcp` credential (scope\n`https://www.googleapis.com/auth/bigquery`), never from the config. Its\nservice account needs the role **BigQuery Job User** on `project`, and on\nthe datasets **BigQuery Data Viewer** to read or **BigQuery Data Editor** to\nload or change them. Tables over Google Drive files need a scope this rill\ndoes not ask for.\n\n## Mode query\n\n| Field | | |\n|---|---|---|\n| `query` | string | required: one GoogleSQL statement; legacy SQL is off |\n| `params` | object | the values of the query's named parameters: `{\"day\": ...}` is `@day` |\n| `maximumBytesBilled` | integer | bytes; BigQuery refuses a query that would bill more, and bills nothing for it. Absent: **no limit** |\n| `dryRun` | boolean | run nothing, and write one row: `{\"totalBytesProcessed\": 123}` |\n\nA dry run costs nothing: use it to choose `maximumBytesBilled`. BigQuery\nbills at least 10 MB (10485760 bytes) for each table a query reads, so a\nlower limit refuses every query that reads one. After a query the log has\none line with the bytes processed, the bytes billed and the job's ID.\n\nRows are written page by page; the result is never held in memory as a\nwhole. Two result columns of one name fail the node: name one with `AS`. A\nstatement without a result (`INSERT`, `MERGE`, `CREATE TABLE`) runs and\nwrites nothing; the log says how many rows it changed.\n\nPut values into `params`, not into the text of the query: a parameter is\nnever read as SQL. The type comes from the JSON:\n\n| JSON | Parameter |\n|---|---|\n| string | `STRING` |\n| number without a fraction or exponent | `INT64` |\n| other number | `FLOAT64` |\n| `true`, `false` | `BOOL` |\n| `null` | a `STRING` that is NULL |\n| array of strings, of numbers or of booleans | `ARRAY` of that type; for `IN UNNEST(@ids)` |\n| `{\"type\": \"DATE\", \"value\": \"2026-12-01\"}` | the type it names |\n\nThe last form takes `STRING`, `BYTES` (base64), `INT64`, `FLOAT64`, `BOOL`,\n`NUMERIC`, `BIGNUMERIC`, `DATE`, `TIME`, `DATETIME`, `TIMESTAMP`, `JSON`,\n`GEOGRAPHY`, `INTERVAL`, and `ARRAY<...>` of one of them. An empty array and\na NULL that is not a string need it: `{\"type\": \"ARRAY<INT64>\", \"value\": []}`.\nSTRUCT parameters are not supported.\n\n```json\n{\"project\": \"my-project\", \"mode\": \"query\",\n \"query\": \"SELECT id, total FROM `my-project.shop.orders` WHERE id IN UNNEST(@ids) AND total > @least\",\n \"params\": {\"ids\": [17, 42], \"least\": {\"type\": \"NUMERIC\", \"value\": \"99.50\"}},\n \"maximumBytesBilled\": 100000000}\n```\n\nWhat a query writes:\n\n| BigQuery | JSON |\n|---|---|\n| `INT64` | number; a string beyond 2^53, so that no digit is lost |\n| `NUMERIC`, `BIGNUMERIC` | string, every digit kept, without zeros at the end of the fraction |\n| `FLOAT64` | number; `NaN`, `Infinity` and `-Infinity` are strings |\n| `BOOL` | `true` or `false` |\n| `STRING` | string |\n| `BYTES` | base64 string |\n| `DATE`, `TIME`, `DATETIME` | `2026-12-01`, `09:30:00`, `2026-12-01T09:30:00`, with the fraction of a second if it has one |\n| `TIMESTAMP` | RFC 3339 string in UTC |\n| `JSON` | the JSON itself |\n| `ARRAY` | array; a NULL array is `[]`, as BigQuery gives it |\n| `STRUCT` | object |\n| `GEOGRAPHY` | WKT string |\n| `INTERVAL` | string, as BigQuery writes it |\n| `RANGE` | `{\"start\": ..., \"end\": ...}`, `null` where it has no bound; inside a STRUCT it fails the node: CAST it to STRING |\n| NULL | `null` |\n\n## Mode load\n\n| Field | | |\n|---|---|---|\n| `dataset`, `table` | string | required: the table, in `project`. `orders$20261224` is one partition of a table |\n| `writeDisposition` | `append`, `truncate` or `empty` | `append` (default) adds the rows; `truncate` replaces the table's rows (or the partition's); `empty` fails if the table has rows |\n| `createDisposition` | `never` or `ifNeeded` | `never` (default): the table must exist; `ifNeeded` makes it, and needs `autodetect` or `schema` |\n| `autodetect` | boolean | with `ifNeeded`: BigQuery guesses the columns from the first rows |\n| `schema` | array | with `ifNeeded`: the columns, each `{\"name\", \"type\", \"mode\"}`; `mode` is `NULLABLE` (default), `REQUIRED` or `REPEATED` |\n| `ignoreUnknownValues` | boolean | leave out fields that are not columns, instead of failing; default false |\n| `maxBadRecords` | integer | bad rows to leave out before the load fails; default 0 |\n\n```json\n{\"project\": \"my-project\", \"mode\": \"load\", \"dataset\": \"shop\", \"table\": \"orders\",\n \"createDisposition\": \"ifNeeded\",\n \"schema\": [{\"name\": \"id\", \"type\": \"INT64\", \"mode\": \"REQUIRED\"},\n            {\"name\": \"total\", \"type\": \"NUMERIC\"}, {\"name\": \"tags\", \"type\": \"STRING\", \"mode\": \"REPEATED\"}]}\n```\n\nThe input is one JSON object per line, its keys the names of columns. It is\nuploaded as it arrives, and BigQuery starts the job once the input has ended.\nA load job is free (its rows are then billed as storage) and atomic: when it\nfails, no row is in the table and, with `truncate`, the old rows are still\nthere. The rows `query` writes can be loaded again. `truncate` with an empty\ninput empties the table.\n\n`schema` and `autodetect` also count for a table that is there already: an\n`append` with other columns fails, and `truncate` replaces the table's\ncolumns too. Types of `schema` are those of the table above but `INTERVAL`,\n`RANGE`, `ARRAY` (a `REPEATED` mode) and `STRUCT` (use `autodetect`, or make\nthe table first).\n\n**A node that is started again does not load its rows twice, if `location`\nis set.** A node can be started again within its Run: its pod was lost, or it\nfailed. The rill names its load job after the node's work in this Run (the\n`RUNNEL_WORK_ID` Runnel gives it) and looks for that job first. If the job\nsucceeded, the input is read and dropped, and the log says `already loaded by\njob ...`; if it still runs, the node waits for it; if it failed or was\ncancelled, it loaded nothing, and the node loads the rows with a new job, at\nmost 50 in one Run. This holds for `recovery: atomic` (the default) and\n`replay`, and for each batch of a parallel node with `process: batch`.\n\nIt does not hold, and `append` can add rows a second time:\n\n- without `location`: the log says that restart protection is off;\n- in a new Run, also when a Queue tries an item again: that is new work;\n- with `recovery: checkpoint`, or parallel with `process: worker`;\n- on a Runnel older than `RUNNEL_WORK_ID`, without a word in the log.\n\nTo make a second load harmless there:\n\n- set `writeDisposition: truncate` where the input is the whole table or,\n  with `table: orders$20261224`, a whole partition;\n- otherwise load into a staging table with `truncate`, and then `MERGE` it\n  into the real one by key with a `query` node.\n\nThere is no mode that streams rows into a table (`tabledata.insertAll`, the\nStorage Write API): that is billed by the byte, and is not all or nothing.\n\n## Stops and failures\n\nWhen the node is stopped, runs out of `timeoutMs` or loses touch with the\njob, the rill tells BigQuery to cancel the job, and logs that it did.\nBigQuery may still bill for a cancelled query. A `load` that is stopped\nbefore its input ended loads nothing. When the node's pod is lost without\nwarning, no cancel is sent: the job runs to its end, and is billed.\n\n**A query node that is started again runs its query again**, and is billed\nfor it again. An `INSERT`, `UPDATE`, `DELETE` or `MERGE` then changes the\ntables a second time: write it so that a repeat does no harm, such as a\n`MERGE` by key instead of an `INSERT`.\n\nA failure (exit 1) names BigQuery's reason, such as `accessDenied`,\n`notFound`, `invalidQuery`, `bytesBilledLimitExceeded` or `quotaExceeded`,\nwith what mostly helps, and the job if there is one. BigQuery's messages quote\nvalues, so not all of them are shown: a failed `load` is told in the rill's\nown words with the column and the byte of the input at which the row starts,\nand a failed query without what its message quotes and without numbers. A\nmessage of a form the rill does not know is left out. BigQuery shows the whole\nmessage with the job: `bq show --location=EU -j JOB_ID`.\n\nThe node is `atomic` by default: its output is passed on once it succeeds.\nSet `recovery: replay` on the node to pass rows on as they are read, only if\nthe query gives the same rows in the same order each time.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "project",
+      "mode"
+    ],
+    "properties": {
+      "project": {
+        "title": "Project",
+        "description": "The ID of the Google Cloud project that runs the job and is billed for it.",
+        "type": "string",
+        "pattern": "^([a-z0-9][a-z0-9.-]*\\.[a-z]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+      },
+      "location": {
+        "title": "Location",
+        "description": "Where the job runs, the location of the datasets, such as EU or europe-west1; absent: found from the datasets, and a load that is started again may load its rows twice.",
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9-]{0,62}$"
+      },
+      "mode": {
+        "title": "Mode",
+        "description": "Query writes the rows of one query; load loads the input rows into a table.",
+        "enum": [
+          "query",
+          "load"
+        ],
+        "x-enumTitles": [
+          "Run one query",
+          "Load rows into a table"
+        ]
+      },
+      "query": {
+        "title": "Query",
+        "description": "Mode query: one GoogleSQL statement; named parameters are @name.",
+        "type": "string",
+        "minLength": 1,
+        "x-lang": "sql"
+      },
+      "params": {
+        "title": "Parameters",
+        "description": "Mode query: the values of the named parameters; the type comes from the JSON, or from {\"type\": \"DATE\", \"value\": \"2026-12-01\"}.",
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "maximumBytesBilled": {
+        "title": "Maximum bytes billed",
+        "description": "Mode query: BigQuery refuses a query that would bill more bytes; absent: no limit, the query can bill any amount. Set it.",
+        "type": "integer",
+        "minimum": 1
+      },
+      "dryRun": {
+        "title": "Dry run",
+        "description": "Mode query: run nothing and write one row with the bytes the query would process; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "dataset": {
+        "title": "Dataset",
+        "description": "Mode load: the dataset of the table, in the project above.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "pattern": "^[A-Za-z0-9_]+$"
+      },
+      "table": {
+        "title": "Table",
+        "description": "Mode load: the table the rows are loaded into, or one partition of it (orders$20261224).",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "writeDisposition": {
+        "title": "Rows already there",
+        "description": "Mode load: append adds the rows, and adds them again if the node is started again; truncate replaces the table's rows; empty fails if it has rows; default append.",
+        "default": "append",
+        "enum": [
+          "append",
+          "truncate",
+          "empty"
+        ],
+        "x-enumTitles": [
+          "Add to them",
+          "Replace them",
+          "Fail if there are any"
+        ]
+      },
+      "createDisposition": {
+        "title": "Missing table",
+        "description": "Mode load: never fails if the table is not there; ifNeeded makes it, with autodetect or schema; default never.",
+        "default": "never",
+        "enum": [
+          "never",
+          "ifNeeded"
+        ],
+        "x-enumTitles": [
+          "Fail",
+          "Make it"
+        ]
+      },
+      "autodetect": {
+        "title": "Detect columns",
+        "description": "Mode load, with ifNeeded: BigQuery guesses the columns from the first rows; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "schema": {
+        "title": "Columns",
+        "description": "Mode load, with ifNeeded: the columns of the table.",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "type"
+          ],
+          "properties": {
+            "name": {
+              "title": "Name",
+              "description": "The column's name.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "type": {
+              "title": "Type",
+              "description": "The column's type: STRING, BYTES, INT64, FLOAT64, BOOL, NUMERIC, BIGNUMERIC, DATE, TIME, DATETIME, TIMESTAMP, JSON or GEOGRAPHY.",
+              "type": "string",
+              "pattern": "^(STRING|BYTES|INT64|FLOAT64|BOOL|NUMERIC|BIGNUMERIC|DATE|TIME|DATETIME|TIMESTAMP|JSON|GEOGRAPHY)$"
+            },
+            "mode": {
+              "title": "Mode",
+              "description": "Nullable may be missing or null; required may not; repeated is an array; default NULLABLE.",
+              "default": "NULLABLE",
+              "enum": [
+                "NULLABLE",
+                "REQUIRED",
+                "REPEATED"
+              ],
+              "x-enumTitles": [
+                "Nullable",
+                "Required",
+                "Repeated (array)"
+              ]
+            }
+          }
+        }
+      },
+      "ignoreUnknownValues": {
+        "title": "Ignore unknown fields",
+        "description": "Mode load: leave out fields that are not columns of the table instead of failing; default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "maxBadRecords": {
+        "title": "Bad rows allowed",
+        "description": "Mode load: how many bad rows are left out before the load fails; default 0.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "default": 0
+      },
+      "timeoutMs": {
+        "title": "Timeout",
+        "description": "The time the job may take, in milliseconds, after which it is cancelled and the node fails (mode load: from the end of the input); 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 86400000,
+        "default": 0
+      }
+    }
+  }
+}

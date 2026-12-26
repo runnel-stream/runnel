@@ -1,0 +1,140 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Theme tokens: HSL triples without hsl(), so Tailwind can add alpha
+   (bg-primary/10). Both themes take their greys from one ramp of hue 200
+   (a faint slate, as of water), lightness falling, saturation rising a
+   little at both ends:
+
+     g0 0 0% 100%    g50 200 20% 98%   g100 200 16% 95%  g150 200 14% 91%
+     g200 200 12% 86% g300 200 10% 76% g400 200 8% 58%   g500 200 7% 45%
+     g700 200 12% 22% g800 200 14% 14% g850 200 16% 11%  g900 200 18% 8%
+
+   Light reads the ramp from the top, dark from the bottom; primary is the
+   far end of it (ink on light, chalk on dark). .dark on <html> swaps. */
+@layer base {
+  :root {
+    --background: 200 20% 98%; /* g50 */
+    --foreground: 200 18% 8%; /* g900 */
+    --card: 0 0% 100%; /* g0 */
+    --card-foreground: 200 18% 8%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 200 18% 8%;
+    --primary: 200 14% 14%; /* g800 */
+    --primary-foreground: 200 20% 98%;
+    --secondary: 200 14% 91%; /* g150 */
+    --secondary-foreground: 200 14% 14%;
+    --muted: 200 16% 95%; /* g100 */
+    --muted-foreground: 200 7% 45%; /* g500 */
+    --accent: 200 14% 91%; /* g150 */
+    --accent-foreground: 200 14% 14%;
+    --destructive: 4 74% 49%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 200 12% 86%; /* g200 */
+    --input: 200 12% 86%;
+    --ring: 200 7% 45%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 200 18% 8%; /* g900 */
+    --foreground: 200 16% 95%; /* g100 */
+    --card: 200 16% 11%; /* g850 */
+    --card-foreground: 200 16% 95%;
+    --popover: 200 16% 11%;
+    --popover-foreground: 200 16% 95%;
+    --primary: 200 16% 95%; /* g100 */
+    --primary-foreground: 200 18% 8%;
+    --secondary: 200 14% 14%; /* g800 */
+    --secondary-foreground: 200 16% 95%;
+    --muted: 200 14% 14%;
+    --muted-foreground: 200 8% 58%; /* g400 */
+    --accent: 200 14% 14%;
+    --accent-foreground: 200 16% 95%;
+    --destructive: 4 66% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 200 14% 14%; /* g800 */
+    --input: 200 12% 22%; /* g700 */
+    --ring: 200 8% 58%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+/* React Flow (its stylesheet is imported once, in main.tsx, before this
+   file) in the app's tokens; .dark swaps them like everything else. */
+.react-flow {
+  --xy-background-color: hsl(var(--background));
+  --xy-background-pattern-dots-color: hsl(var(--muted-foreground) / 0.35);
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.7);
+  --xy-edge-stroke-selected: hsl(var(--foreground));
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-label-background-color: hsl(var(--card));
+  --xy-edge-label-color: hsl(var(--muted-foreground));
+  --xy-connectionline-stroke: hsl(var(--ring));
+  --xy-handle-background-color: hsl(var(--card));
+  --xy-handle-border-color: hsl(var(--muted-foreground));
+  --xy-minimap-background-color: hsl(var(--card));
+  --xy-minimap-mask-background-color: hsl(var(--muted) / 0.7);
+  --xy-minimap-mask-stroke-color: hsl(var(--border));
+  --xy-minimap-node-stroke-color: transparent;
+  --xy-controls-button-background-color: hsl(var(--card));
+  --xy-controls-button-background-color-hover: hsl(var(--accent));
+  --xy-controls-button-color: hsl(var(--foreground));
+  --xy-controls-button-color-hover: hsl(var(--accent-foreground));
+  --xy-controls-button-border-color: hsl(var(--border));
+  --xy-controls-box-shadow: 0 1px 2px hsl(var(--foreground) / 0.08);
+  --xy-selection-background-color: hsl(var(--ring) / 0.08);
+  --xy-selection-border: 1px dotted hsl(var(--ring));
+}
+
+.react-flow .react-flow__minimap {
+  border: 1px solid hsl(var(--border));
+  border-radius: calc(var(--radius) - 4px);
+  overflow: hidden;
+}
+
+.react-flow .react-flow__controls {
+  border: 1px solid hsl(var(--border));
+  border-radius: calc(var(--radius) - 4px);
+  overflow: hidden;
+}
+
+
+/* The run header's shimmer while a run is running: a faint band of the
+   running colour sweeping across. */
+.run-shimmer {
+  background: linear-gradient(100deg, transparent 35%, rgb(14 165 233 / 0.09) 50%, transparent 65%);
+  background-size: 250% 100%;
+  animation: run-shimmer 2.6s linear infinite;
+}
+
+@keyframes run-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-shimmer {
+    animation: none;
+  }
+}

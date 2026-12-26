@@ -1,0 +1,60 @@
+{
+  "name": "router",
+  "version": "0.1.1",
+  "category": "transform",
+  "title": "Router",
+  "description": "Sends each row to the first route whose JavaScript filter is true for it.",
+  "input": {},
+  "dynamicOutputs": true,
+  "docs": "# router\n\nSends each input row to an output port chosen by JavaScript filters.\n\nFor every line of input the filters are tried in order; the row goes to\nthe port of the first route whose filter is true. A row no filter matches\ngoes to `default`, or is dropped (and counted in the log) when there is no\ndefault.\n\nThe node's outputs are not fixed: list them on the node, one per port the\nconfig names.\n\n```json\n{\n  \"rill\": \"router@0.1.1\",\n  \"outputs\": [\"big\", \"rest\"],\n  \"config\": {\n    \"routes\": [{\"port\": \"big\", \"filter\": \"row.amount > 1000\"}],\n    \"default\": \"rest\"\n  }\n}\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `routes` | list of `{port, filter}` | tried in order |\n| `routes[].filter` | JavaScript expression | true sends the row to `port` |\n| `default` | port | where rows no filter matches go; absent: dropped |\n| `timeoutMs` | integer | the filters' time on one row; default 1000, at most 600000 |\n\nIn a filter, `row` is the line parsed as JSON (or the line as a string\nwhen it is not JSON) and `line` is the line as a string. Filters run in\nstrict mode with ES5.1 and most of ES6 (goja).\n\nA filter that throws fails the node (exit 1) with a message naming the\nroute; so does a filter that does not compile, and filters that take\nlonger than `timeoutMs` on one row. Rows are written unchanged.\n\nAll filters run in one JavaScript VM: a global a filter sets stays set for\nthe next rows and the other filters. Numbers are 64-bit floats, so an\ninteger above 2^53 in `row` loses precision (the row written is still the\noriginal line); compare such values as strings through `line`.\n\nRows are passed on as soon as the router has read everything its input\nhas written so far, so a slow input is not held back.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "routes": {
+        "title": "Routes",
+        "description": "Tried in order: a row goes to the port of the first route whose filter is true.",
+        "type": "array",
+        "items": {
+          "title": "Route",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "port",
+            "filter"
+          ],
+          "properties": {
+            "port": {
+              "title": "Port",
+              "description": "The output port the matching rows go to: letters, digits, _ or -, starting with a letter or digit, at most 63 characters.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$"
+            },
+            "filter": {
+              "title": "Filter",
+              "description": "JavaScript expression over row (the line parsed as JSON) and line (its text); true sends the row to the port.",
+              "type": "string",
+              "minLength": 1,
+              "x-lang": "javascript"
+            }
+          }
+        },
+        "x-key": "port"
+      },
+      "default": {
+        "title": "Default port",
+        "description": "Where rows no filter matches go (letters, digits, _ or -, starting with a letter or digit, at most 63 characters); absent: they are dropped and counted in the log.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$"
+      },
+      "timeoutMs": {
+        "title": "Filter timeout",
+        "description": "The filters' time on one row, in milliseconds; 0 or absent: 1000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 1000
+      }
+    }
+  }
+}

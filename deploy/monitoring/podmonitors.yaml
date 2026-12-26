@@ -1,0 +1,46 @@
+# Each scrapes the container port named metrics of every pod of its
+# Deployment, plain HTTP (see ../base/networkpolicy.yaml for who may).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: runnel-coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-coordinator
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: runnel-operator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-operator
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: runnel-broker
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-broker
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics

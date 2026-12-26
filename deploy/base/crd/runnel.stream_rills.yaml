@@ -1,0 +1,137 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: rills.runnel.stream
+spec:
+  group: runnel.stream
+  names:
+    kind: Rill
+    listKind: RillList
+    plural: rills
+    singular: rill
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.registry
+      name: Registry
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Rill is an installed rill, written by the console. Cluster-scoped, named
+          by the rill's name.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              RillSpec is an installed rill: the registry it came from and the versions
+              installed, each pinned to a digest. A Pipeline node names one version as
+              rill: <name>@<version>.
+            properties:
+              registry:
+                description: |-
+                  Registry is the name of the RillRegistry the rill was found in;
+                  immutable (a rill of the same name from another registry is another
+                  rill: remove this one first).
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: registry is immutable
+                  rule: self == oldSelf
+              versions:
+                description: |-
+                  Versions are the installed versions, one per version string. An
+                  update may add or remove versions; an installed version never
+                  changes.
+                items:
+                  description: |-
+                    RillVersion is one installed version of a rill: everything the operator
+                    needs for a rill node without calling the registry. Immutable once
+                    installed: the list is a map keyed by version, so the rule compares the
+                    entry of the same version before and after an update.
+                  properties:
+                    cmd:
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                    descriptor:
+                      description: Descriptor is the image's descriptor label, parsed.
+                      x-kubernetes-preserve-unknown-fields: true
+                    entrypoint:
+                      description: Entrypoint and Cmd are the image config's.
+                      items:
+                        maxLength: 255
+                        type: string
+                      maxItems: 256
+                      type: array
+                    image:
+                      description: Image is the image pinned to its digest, repo@sha256:<hex>.
+                      maxLength: 512
+                      pattern: ^[^@\s]+@sha256:[a-f0-9]{64}$
+                      type: string
+                    installed:
+                      description: Installed is when the version was installed.
+                      format: date-time
+                      type: string
+                    version:
+                      description: |-
+                        Version is the image tag's semver, as tagged (an optional leading v,
+                        pre-release allowed, no build metadata).
+                      maxLength: 64
+                      pattern: ^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$
+                      type: string
+                  required:
+                  - descriptor
+                  - image
+                  - installed
+                  - version
+                  type: object
+                  x-kubernetes-validations:
+                  - message: 'an installed rill version is immutable: image, entrypoint,
+                      cmd and descriptor stay as installed; install another version
+                      instead'
+                    rule: self == oldSelf
+                maxItems: 200
+                type: array
+                x-kubernetes-list-map-keys:
+                - version
+                x-kubernetes-list-type: map
+            required:
+            - registry
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: name must be a DNS label of at most 63 characters
+          rule: self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(self.metadata.name)
+            <= 63
+    served: true
+    storage: true
+    subresources: {}

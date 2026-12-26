@@ -1,0 +1,75 @@
+# runnel-registries holds the pull secrets of RillRegistries (their
+# spec.pullSecretName), and nothing else: the console writes them there,
+# and reads them, to scan a private registry (besides runnel-platform the
+# only Secrets it reads); the operator reads them to copy one into an
+# environment namespace as runnel-pull-<registry> for the pods of rill
+# nodes. No pod runs here, and cloud credentials live elsewhere.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: runnel-registries
+  labels:
+    app.kubernetes.io/part-of: runnel
+---
+# The operator gets a registry's pull secret here, to copy it; no list,
+# no write.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runnel-operator-registries
+  namespace: runnel-registries
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runnel-operator-registries
+  namespace: runnel-registries
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runnel-operator-registries
+subjects:
+  - kind: ServiceAccount
+    name: runnel-operator
+    namespace: runnel-system
+---
+# The console writes a registry's pull secret here (<registry>-pull, from
+# the credentials a person enters), reads it to scan the registry, and
+# deletes it with the registry. No list: it knows each name from its
+# RillRegistry. The admission policy runnel-console-scope admits its
+# Secret writes in this namespace besides its environment namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runnel-console-registries
+  namespace: runnel-registries
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runnel-console-registries
+  namespace: runnel-registries
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runnel-console-registries
+subjects:
+  - kind: ServiceAccount
+    name: runnel-console
+    namespace: runnel-system

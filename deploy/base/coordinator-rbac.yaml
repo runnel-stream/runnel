@@ -1,0 +1,88 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runnel-coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+---
+# Pods it reads per project only, from ../project.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-coordinator
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  # Runs for the topology and retention; Queues for the queue API and its
+  # sweeps (one shared cache of every namespace).
+  - apiGroups: [runnel.stream]
+    resources: [runs, queues]
+    verbs: [get, list, watch]
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  # The read API asks whether its callers may get runs/streams.
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  # The read API lets the console read the streams of a namespace that no
+  # longer exists (a removed environment): it gets the namespace to know.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+---
+# The membership: each replica holds one Lease here, named after its pod.
+# The replicas also elect the one that compacts run history by the Lease
+# runnel-history-compactor (get, create, update; never deleted).
+# RBAC cannot narrow this further (create cannot be limited by name, list
+# not by label, and the Lease names are pod names, not fixed), so by RBAC
+# alone this would reach the operator's leader-election Lease too. The
+# admission policy runnel-coordinator-leases (coordinator-lease-policy.yaml),
+# not RBAC, confines the coordinator's writes to Leases named
+# runnel-coordinator-* and labelled runnel.stream/coordinator-member=true,
+# and to runnel-history-compactor. Its code also only ever writes or
+# deletes the Lease named after its own pod (deletion checks the UID it
+# wrote) and lists by that label. No watch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runnel-coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runnel-coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runnel-coordinator
+subjects:
+  - kind: ServiceAccount
+    name: runnel-coordinator
+    namespace: runnel-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runnel-coordinator
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runnel-coordinator
+subjects:
+  - kind: ServiceAccount
+    name: runnel-coordinator
+    namespace: runnel-system

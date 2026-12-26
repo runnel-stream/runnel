@@ -1,0 +1,65 @@
+{
+  "name": "s3-read",
+  "version": "0.1.0",
+  "category": "source",
+  "title": "S3 read",
+  "description": "Writes the content of Amazon S3 objects, one after another.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "aws",
+      "name": "S3 read",
+      "permissions": {
+        "actions": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "docs": "# s3-read\n\nReads Amazon S3 objects and writes their bytes, as they are, one object\nafter another (nothing is put between them).\n\nGive one of:\n\n- `key`: one object;\n- `keys`: several, in the order given;\n- `prefix`: every object whose key starts with it, in key order (keys\n  ending in `/`, folder placeholders, are left out); `\"\"` is the whole\n  bucket. No object under the prefix logs so and writes nothing.\n\nA missing object fails the node (exit 1), naming it.\n\nObjects are joined byte for byte: an object whose last line lacks a\nline end merges that line with the next object's first line.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `bucket` | string | required |\n| `key` | string | an object's key |\n| `keys` | list of strings | objects' keys |\n| `prefix` | string | a key prefix |\n| `region` | string | the bucket's region; default `AWS_REGION`, else `AWS_DEFAULT_REGION`; one of the three is required |\n\n```json\n{\"bucket\": \"my-data\", \"prefix\": \"exports/2026-12-22/\", \"region\": \"eu-west-1\"}\n```\n\nCredentials come from the node's `aws` credential, through the AWS SDK's\ndefault chain. Its session policy allows `s3:GetObject` and\n`s3:ListBucket`. Without `s3:ListBucket` on the bucket, S3 answers\n`AccessDenied` for a missing object too. Objects encrypted with a\ncustomer KMS key also need `kms:Decrypt`, added to the actions of the\nnode's `needs`.\n\nA connection that breaks midway through an object is resumed from where\nit stopped; an object replaced meanwhile fails the node.\n\nThe node is replayed after a failure: the objects must not change while\nthe Run runs. Use `decompress` after it for `.gz` objects.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "bucket"
+    ],
+    "properties": {
+      "bucket": {
+        "title": "Bucket",
+        "description": "The Amazon S3 bucket to read from.",
+        "type": "string",
+        "minLength": 3
+      },
+      "key": {
+        "title": "Key",
+        "description": "The key of one object to read; give one of Key, Keys or Prefix.",
+        "type": "string",
+        "minLength": 1
+      },
+      "keys": {
+        "title": "Keys",
+        "description": "The keys of several objects, read in the order given; give one of Key, Keys or Prefix.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "prefix": {
+        "title": "Prefix",
+        "description": "Read every object whose key starts with it, in key order; empty is the whole bucket; give one of Key, Keys or Prefix.",
+        "type": "string"
+      },
+      "region": {
+        "title": "Region",
+        "description": "The bucket's AWS region; absent: AWS_REGION, else AWS_DEFAULT_REGION.",
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

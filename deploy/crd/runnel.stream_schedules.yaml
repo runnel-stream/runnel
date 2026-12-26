@@ -1,0 +1,306 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: schedules.runnel.stream
+spec:
+  group: runnel.stream
+  names:
+    kind: Schedule
+    listKind: ScheduleList
+    plural: schedules
+    shortNames:
+    - sched
+    singular: schedule
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.pipelineRef.name
+      name: Pipeline
+      type: string
+    - jsonPath: .spec.cron
+      name: Cron
+      type: string
+    - jsonPath: .spec.timeZone
+      name: TimeZone
+      type: string
+    - jsonPath: .spec.suspend
+      name: Suspend
+      type: boolean
+    - jsonPath: .status.lastScheduleTime
+      name: Last
+      type: date
+    - jsonPath: .status.nextScheduleTime
+      name: Next
+      type: date
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Schedule starts a Run of its pipeline at each fire time of its cron,
+          never twice for one fire time and never in a burst after downtime. Its
+          Runs have no owner reference to it. Its name is a DNS label of at most
+          63 characters.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ScheduleSpec is when a Schedule starts a Run of its pipeline and what the
+              Run gets. Every field can be changed at any time; a change of cron or
+              timeZone, or a resume from suspend, never fires for a time before it.
+            properties:
+              cron:
+                description: |-
+                  Cron is a standard five-field cron expression (minute hour
+                  day-of-month month day-of-week), read in TimeZone. No seconds, no
+                  @ macros; the operator refuses what it cannot parse (Ready false).
+                maxLength: 128
+                minLength: 1
+                type: string
+              maxRestarts:
+                description: |-
+                  MaxRestarts is copied to every Run: the restarts allowed per node
+                  inside one run. Unset leaves the Run's own default; at most 1000
+                  (MaxRestartsLimit).
+                format: int32
+                maximum: 1000
+                minimum: 0
+                type: integer
+              overlap:
+                default: Skip
+                description: |-
+                  Overlap says what a fire does while a Run of this Schedule has not
+                  ended: Skip (the default) or Allow.
+                enum:
+                - Skip
+                - Allow
+                type: string
+              params:
+                description: |-
+                  Params are passed to every Run, validated against the pipeline's
+                  schema when the Run starts.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              pipelineRef:
+                description: PipelineRef names the pipeline every fire starts a Run
+                  of.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              startingDeadline:
+                default: 10m
+                description: |-
+                  StartingDeadline is how late a fire may still start a Run; a later
+                  one is skipped (SkipMissedDeadline). Only the latest missed fire is
+                  considered: no catch-up. Default 10m, 1m to 24h. A Go duration
+                  (DurationPattern).
+                maxLength: 64
+                pattern: ^(0|([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+)$
+                type: string
+                x-kubernetes-validations:
+                - message: must be between 1m and 24h
+                  rule: duration(self) >= duration('1m') && duration(self) <= duration('24h')
+              suspend:
+                default: false
+                description: |-
+                  Suspend, when true, stops every fire. Default false. Lifting it
+                  never fires for a time before the resume.
+                type: boolean
+              timeZone:
+                default: UTC
+                description: |-
+                  TimeZone is the IANA name the cron is read in. Default UTC; the
+                  operator embeds the time zone database.
+                maxLength: 64
+                type: string
+            required:
+            - cron
+            - pipelineRef
+            type: object
+            x-kubernetes-validations:
+            - message: pipelineRef.name is required
+              rule: size(self.pipelineRef.name) > 0
+          status:
+            description: |-
+              ScheduleStatus is written only by the operator. ConditionReady is false,
+              with a message, while the Schedule cannot fire: the namespace is not
+              enrolled, the cron or time zone is invalid, the pipeline is missing, or
+              the Run name of a fire is taken.
+            properties:
+              anchor:
+                description: |-
+                  ScheduleAnchor is how the operator remembers the base fires count from:
+                  the time of the Schedule's creation, of the last change of cron or
+                  timeZone, or of the last resume, with the values seen then.
+                properties:
+                  cron:
+                    description: Cron is the cron the operator saw at Time.
+                    type: string
+                  suspended:
+                    type: boolean
+                  time:
+                    description: 'Time is when the base last moved: creation, change
+                      or resume.'
+                    format: date-time
+                    type: string
+                  timeZone:
+                    description: TimeZone is the time zone (defaulted) the operator
+                      saw at Time.
+                    type: string
+                required:
+                - cron
+                - time
+                - timeZone
+                type: object
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastRun:
+                description: ScheduleRun is the last Run a Schedule started.
+                properties:
+                  name:
+                    description: 'Name is the Run''s name: the Schedule''s name and
+                      the fire time.'
+                    type: string
+                  phase:
+                    description: |-
+                      Phase is copied from the Run's status; empty until the Run
+                      controller sets one.
+                    enum:
+                    - Pending
+                    - Running
+                    - Succeeded
+                    - Failed
+                    - Cancelled
+                    type: string
+                required:
+                - name
+                type: object
+              lastScheduleTime:
+                description: LastScheduleTime is the last fire time acted on, fired
+                  or skipped.
+                format: date-time
+                type: string
+              lastSkipped:
+                description: ScheduleSkip is the last fire a Schedule skipped.
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    description: Reason is SkipMissedDeadline or SkipPreviousRunning.
+                    type: string
+                  time:
+                    description: Time is the fire time skipped.
+                    format: date-time
+                    type: string
+                required:
+                - reason
+                - time
+                type: object
+              nextScheduleTime:
+                description: |-
+                  NextScheduleTime is the next fire time; absent while suspended or
+                  not Ready.
+                format: date-time
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: name must be a DNS label of at most 63 characters
+          rule: self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(self.metadata.name)
+            <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

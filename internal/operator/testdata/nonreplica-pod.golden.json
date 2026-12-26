@@ -1,0 +1,418 @@
+{
+  "plain": {
+    "metadata": {
+      "name": "daily-3f2a9c1e-fetch-2",
+      "namespace": "team",
+      "labels": {
+        "runnel.stream/attempt": "2",
+        "runnel.stream/node": "fetch",
+        "runnel.stream/run": "daily",
+        "runnel.stream/run-uid": "3f2a9c1e-0000-4000-8000-000000000001"
+      },
+      "ownerReferences": [
+        {
+          "apiVersion": "runnel.stream/v1alpha1",
+          "kind": "Run",
+          "name": "daily",
+          "uid": "3f2a9c1e-0000-4000-8000-000000000001",
+          "controller": true,
+          "blockOwnerDeletion": true
+        }
+      ]
+    },
+    "spec": {
+      "volumes": [
+        {
+          "name": "runnel",
+          "emptyDir": {}
+        },
+        {
+          "name": "token",
+          "projected": {
+            "sources": [
+              {
+                "serviceAccountToken": {
+                  "audience": "runnel-coordinator",
+                  "expirationSeconds": 3600,
+                  "path": "token"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "config",
+          "configMap": {
+            "name": "daily-3f2a9c1e-config"
+          }
+        }
+      ],
+      "initContainers": [
+        {
+          "name": "shim-install",
+          "image": "example.com/runnel-shim:1",
+          "command": [
+            "/runnel-shim",
+            "install",
+            "/runnel/bin/shim"
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          },
+          "volumeMounts": [
+            {
+              "name": "runnel",
+              "mountPath": "/runnel"
+            }
+          ],
+          "securityContext": {
+            "capabilities": {
+              "drop": [
+                "ALL"
+              ]
+            },
+            "runAsNonRoot": true,
+            "allowPrivilegeEscalation": false,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          }
+        }
+      ],
+      "containers": [
+        {
+          "name": "node",
+          "image": "example.com/fetch@sha256:abc",
+          "command": [
+            "/runnel/bin/shim",
+            "--",
+            "echo",
+            "hi",
+            "a b c"
+          ],
+          "envFrom": [
+            {
+              "configMapRef": {
+                "name": "cm"
+              }
+            }
+          ],
+          "env": [
+            {
+              "name": "GREETING",
+              "value": "say hi"
+            },
+            {
+              "name": "SECRET",
+              "valueFrom": {
+                "secretKeyRef": {
+                  "name": "s",
+                  "key": "{{$.word}}"
+                }
+              }
+            },
+            {
+              "name": "RUNNEL_COORDINATOR_ADDR",
+              "value": "coord.runnel-system:8044"
+            },
+            {
+              "name": "RUNNEL_TOKEN_FILE",
+              "value": "/runnel/token/token"
+            },
+            {
+              "name": "RUNNEL_TOKEN"
+            },
+            {
+              "name": "RUNNEL_STATE_FILE"
+            },
+            {
+              "name": "RUNNEL_REDIRECT_ALLOW"
+            },
+            {
+              "name": "RUNNEL_CONNECT_DEADLINE",
+              "value": "10m0s"
+            },
+            {
+              "name": "RUNNEL_CA_FILE"
+            },
+            {
+              "name": "RUNNEL_SERVER_NAME"
+            },
+            {
+              "name": "RUNNEL_RUN_UID",
+              "value": "3f2a9c1e-0000-4000-8000-000000000001"
+            },
+            {
+              "name": "RUNNEL_NODE_ID",
+              "value": "fetch"
+            },
+            {
+              "name": "RUNNEL_WORK_ID"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "memory": "1Gi"
+            }
+          },
+          "volumeMounts": [
+            {
+              "name": "runnel",
+              "mountPath": "/runnel"
+            },
+            {
+              "name": "token",
+              "readOnly": true,
+              "mountPath": "/runnel/token"
+            },
+            {
+              "name": "config",
+              "readOnly": true,
+              "mountPath": "/runnel/config.json",
+              "subPath": "fetch.json"
+            }
+          ]
+        }
+      ],
+      "restartPolicy": "Never",
+      "nodeSelector": {
+        "pool": "batch"
+      },
+      "serviceAccountName": "invoker",
+      "imagePullSecrets": [
+        {
+          "name": "pull"
+        }
+      ],
+      "tolerations": [
+        {
+          "key": "batch",
+          "operator": "Exists"
+        }
+      ]
+    },
+    "status": {}
+  },
+  "tls": {
+    "metadata": {
+      "name": "daily-3f2a9c1e-fetch-2",
+      "namespace": "team",
+      "labels": {
+        "runnel.stream/attempt": "2",
+        "runnel.stream/node": "fetch",
+        "runnel.stream/run": "daily",
+        "runnel.stream/run-uid": "3f2a9c1e-0000-4000-8000-000000000001"
+      },
+      "ownerReferences": [
+        {
+          "apiVersion": "runnel.stream/v1alpha1",
+          "kind": "Run",
+          "name": "daily",
+          "uid": "3f2a9c1e-0000-4000-8000-000000000001",
+          "controller": true,
+          "blockOwnerDeletion": true
+        }
+      ]
+    },
+    "spec": {
+      "volumes": [
+        {
+          "name": "runnel",
+          "emptyDir": {}
+        },
+        {
+          "name": "token",
+          "projected": {
+            "sources": [
+              {
+                "serviceAccountToken": {
+                  "audience": "runnel-coordinator",
+                  "expirationSeconds": 3600,
+                  "path": "token"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "config",
+          "configMap": {
+            "name": "daily-3f2a9c1e-config"
+          }
+        },
+        {
+          "name": "ca",
+          "configMap": {
+            "name": "runnel-ca"
+          }
+        }
+      ],
+      "initContainers": [
+        {
+          "name": "shim-install",
+          "image": "example.com/runnel-shim:1",
+          "command": [
+            "/runnel-shim",
+            "install",
+            "/runnel/bin/shim"
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          },
+          "volumeMounts": [
+            {
+              "name": "runnel",
+              "mountPath": "/runnel"
+            }
+          ],
+          "securityContext": {
+            "capabilities": {
+              "drop": [
+                "ALL"
+              ]
+            },
+            "runAsNonRoot": true,
+            "allowPrivilegeEscalation": false,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          }
+        }
+      ],
+      "containers": [
+        {
+          "name": "node",
+          "image": "example.com/fetch@sha256:abc",
+          "command": [
+            "/runnel/bin/shim",
+            "--",
+            "echo",
+            "hi",
+            "a b c"
+          ],
+          "envFrom": [
+            {
+              "configMapRef": {
+                "name": "cm"
+              }
+            }
+          ],
+          "env": [
+            {
+              "name": "GREETING",
+              "value": "say hi"
+            },
+            {
+              "name": "SECRET",
+              "valueFrom": {
+                "secretKeyRef": {
+                  "name": "s",
+                  "key": "{{$.word}}"
+                }
+              }
+            },
+            {
+              "name": "RUNNEL_COORDINATOR_ADDR",
+              "value": "coord.runnel-system:8044"
+            },
+            {
+              "name": "RUNNEL_TOKEN_FILE",
+              "value": "/runnel/token/token"
+            },
+            {
+              "name": "RUNNEL_TOKEN"
+            },
+            {
+              "name": "RUNNEL_STATE_FILE"
+            },
+            {
+              "name": "RUNNEL_REDIRECT_ALLOW",
+              "value": "10.0.0.0/8"
+            },
+            {
+              "name": "RUNNEL_CONNECT_DEADLINE",
+              "value": "10m0s"
+            },
+            {
+              "name": "RUNNEL_CA_FILE",
+              "value": "/runnel/ca/ca.crt"
+            },
+            {
+              "name": "RUNNEL_SERVER_NAME",
+              "value": "runnel-coordinator.runnel-system.svc"
+            },
+            {
+              "name": "RUNNEL_RUN_UID",
+              "value": "3f2a9c1e-0000-4000-8000-000000000001"
+            },
+            {
+              "name": "RUNNEL_NODE_ID",
+              "value": "fetch"
+            },
+            {
+              "name": "RUNNEL_WORK_ID"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "memory": "1Gi"
+            }
+          },
+          "volumeMounts": [
+            {
+              "name": "runnel",
+              "mountPath": "/runnel"
+            },
+            {
+              "name": "token",
+              "readOnly": true,
+              "mountPath": "/runnel/token"
+            },
+            {
+              "name": "config",
+              "readOnly": true,
+              "mountPath": "/runnel/config.json",
+              "subPath": "fetch.json"
+            },
+            {
+              "name": "ca",
+              "readOnly": true,
+              "mountPath": "/runnel/ca"
+            }
+          ]
+        }
+      ],
+      "restartPolicy": "Never",
+      "nodeSelector": {
+        "pool": "batch"
+      },
+      "serviceAccountName": "invoker",
+      "imagePullSecrets": [
+        {
+          "name": "pull"
+        }
+      ],
+      "tolerations": [
+        {
+          "key": "batch",
+          "operator": "Exists"
+        }
+      ]
+    },
+    "status": {}
+  }
+}

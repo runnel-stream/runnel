@@ -1,0 +1,105 @@
+# Makes the owner labels of a Namespace (runnel.stream/owner-project and
+# runnel.stream/owner-environment) proof that runnel-console made it, and
+# confines the console's namespace writes to those namespaces. RBAC cannot
+# do either: it grants update and delete on every namespace or none. The
+# API server enforces this policy itself (no webhook). Two rules:
+#
+# 1. The console's service account may update or delete a Namespace only if
+#    it is labelled runnel.stream/owner-project (the old object, before the
+#    change). It may not weaken Pod Security there: a Namespace it creates
+#    enforces baseline or restricted (pod-security.kubernetes.io/enforce),
+#    and an update of its may change that label only to one of the two;
+#    pod-security.kubernetes.io/enforce-version, when it creates or changes
+#    it, is latest or absent (an older version can be weaker).
+# 2. Every other principal, cluster admins too, may not create a Namespace
+#    carrying either label, nor add, change or remove either on update.
+#    Deletes pass. An admin who must fix the labels removes the binding
+#    below for the time being, and restores it after.
+#
+# Rule 2 holds for updates through the status and finalize subresources
+# too. Kubernetes' namespace controller writes those while it deletes a
+# namespace; it changes no labels, so its writes pass and deletions
+# complete.
+#
+# Only requests that involve the guard are evaluated at all (matchConditions):
+# the console's, and those whose new or old Namespace carries an owner
+# label. Every other request would pass both rules anyway; leaving them out
+# keeps a fault of this policy (failurePolicy Fail) from blocking the
+# cluster's other namespace writes.
+#
+# The console's username names runnel-system. Installed in another
+# namespace, the console's requests no longer count as its own: its
+# labelled creates are refused (rule 2), and it changes nothing (fail-safe);
+# an overlay that moves it must patch the username here and in
+# console-scope.yaml.
+#
+# The console checks at start and every five minutes that this policy and
+# its binding exist; while either is missing it does not trust the labels
+# to find namespaces of a project (see ../README.md).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: runnel-console-namespace-guard
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [namespaces]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [namespaces/status, namespaces/finalize]
+        operations: [UPDATE]
+  matchConditions:
+    - name: involves-owner-labels
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:runnel-system:runnel-console' ||
+        (object != null &&
+        (object.metadata.?labels[?'runnel.stream/owner-project'].hasValue() ||
+        object.metadata.?labels[?'runnel.stream/owner-environment'].hasValue())) ||
+        (oldObject != null &&
+        (oldObject.metadata.?labels[?'runnel.stream/owner-project'].hasValue() ||
+        oldObject.metadata.?labels[?'runnel.stream/owner-environment'].hasValue()))
+  variables:
+    - name: console
+      expression: request.userInfo.username == 'system:serviceaccount:runnel-system:runnel-console'
+  validations:
+    - expression: >-
+        !variables.console || request.operation == 'CREATE' ||
+        oldObject.metadata.?labels[?'runnel.stream/owner-project'].hasValue()
+      message: runnel-console may change or delete only namespaces labelled runnel.stream/owner-project
+    - expression: >-
+        variables.console || request.operation == 'DELETE' ||
+        (request.operation == 'CREATE' &&
+        !object.metadata.?labels[?'runnel.stream/owner-project'].hasValue() &&
+        !object.metadata.?labels[?'runnel.stream/owner-environment'].hasValue()) ||
+        (request.operation == 'UPDATE' &&
+        object.metadata.?labels[?'runnel.stream/owner-project'] == oldObject.metadata.?labels[?'runnel.stream/owner-project'] &&
+        object.metadata.?labels[?'runnel.stream/owner-environment'] == oldObject.metadata.?labels[?'runnel.stream/owner-environment'])
+      message: the runnel.stream/owner-* labels of a namespace are reserved to runnel-console
+    - expression: >-
+        !variables.console || request.operation == 'DELETE' ||
+        object.metadata.?labels[?'pod-security.kubernetes.io/enforce'].orValue('') in ['baseline', 'restricted'] ||
+        (request.operation == 'UPDATE' &&
+        object.metadata.?labels[?'pod-security.kubernetes.io/enforce'] == oldObject.metadata.?labels[?'pod-security.kubernetes.io/enforce'])
+      message: runnel-console must keep its namespaces enforcing the baseline or restricted Pod Security Standard
+    - expression: >-
+        !variables.console || request.operation == 'DELETE' ||
+        object.metadata.?labels[?'pod-security.kubernetes.io/enforce-version'].orValue('latest') == 'latest' ||
+        (request.operation == 'UPDATE' &&
+        object.metadata.?labels[?'pod-security.kubernetes.io/enforce-version'] == oldObject.metadata.?labels[?'pod-security.kubernetes.io/enforce-version'])
+      message: runnel-console must keep its namespaces enforcing Pod Security at version latest
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: runnel-console-namespace-guard
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  policyName: runnel-console-namespace-guard
+  validationActions: [Deny]

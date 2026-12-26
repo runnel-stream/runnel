@@ -1,0 +1,2 @@
+{"v":1,"ts":"2026-12-09T08:00:00Z","line":"project","project":"p","environment":"dev","pipeline":"pl","queue":"q1","run":"r1","machine":"m1","machineGroup":"g1","instanceType":"n2-standard-4","spot":true,"spotLabel":"cloud.google.com/gke-spot=true","zone":"z1","machineSeconds":30,"amountMicros":1000,"currency":"USD"}
+{"v":1,"ts":"2026-12-09T08:00:00Z","line":"tick"}

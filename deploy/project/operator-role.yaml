@@ -1,0 +1,16 @@
+# Grants the operator, in the namespace this is applied to, the rules of the
+# ClusterRole runnel-environment-operator (deploy/base).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runnel-operator
+  labels:
+    app.kubernetes.io/part-of: runnel
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runnel-environment-operator
+subjects:
+  - kind: ServiceAccount
+    name: runnel-operator
+    namespace: runnel-system

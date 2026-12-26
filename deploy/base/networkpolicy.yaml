@@ -1,0 +1,138 @@
+# Ingress to runnel-system: nothing reaches a pod here unless a policy below
+# allows it. Only ingress is restricted; egress stays open, since the
+# operator and the coordinator reach the API server and the object store.
+# Ports are numbers, not container port names, so that renaming a port
+# cannot open or close anything (the deploy test checks the numbers).
+#
+# The metrics ports (coordinator 8046, operator 8080, broker 9090) serve plain HTTP
+# without authentication; they are open only to the pods of namespaces
+# labelled runnel.stream/scrape=enabled, where a Prometheus runs. The
+# operator's health port is for the kubelet, whose probes NetworkPolicy
+# does not stop on the usual CNIs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The coordinator: every pod of an environment namespace (labelled
+# runnel.stream/environment=enabled) on 8044, where node shims connect, and 8045,
+# the read API; the operator, the console and the broker on 8045 only; scrapers on 8046 only. These hold whether the peer dials
+# the Service or, after a redirect, a coordinator pod's IP. Coordinators do
+# not talk to each other.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coordinator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-coordinator
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              runnel.stream/environment: enabled
+      ports:
+        - protocol: TCP
+          port: 8044
+        - protocol: TCP
+          port: 8045
+    # A podSelector alone selects pods of this policy's own namespace,
+    # runnel-system.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: runnel-operator
+      ports:
+        - protocol: TCP
+          port: 8045
+    # The console, in runnel-system too, on 8045: stream samples (read API)
+    # and queue pushes (queue API).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: runnel-console
+      ports:
+        - protocol: TCP
+          port: 8045
+    # The credential broker, in runnel-system too, on 8045: its mint
+    # audits for the run history.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: runnel-broker
+      ports:
+        - protocol: TCP
+          port: 8045
+    # Scrapers: every pod of a namespace labelled runnel.stream/scrape=enabled.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              runnel.stream/scrape: enabled
+      ports:
+        - protocol: TCP
+          port: 8046
+---
+# The operator: scrapers on its metrics port 8080 only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: operator
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-operator
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              runnel.stream/scrape: enabled
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# The credential broker: every pod of an environment namespace (labelled
+# runnel.stream/environment=enabled) on 8443, where node shims mint;
+# scrapers on 9090 only. Nothing in runnel-system calls it (it calls the
+# coordinator; egress is open).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: broker
+  namespace: runnel-system
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: runnel-broker
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              runnel.stream/environment: enabled
+      ports:
+        - protocol: TCP
+          port: 8443
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              runnel.stream/scrape: enabled
+      ports:
+        - protocol: TCP
+          port: 9090

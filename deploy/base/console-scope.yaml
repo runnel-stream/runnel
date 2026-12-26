@@ -1,0 +1,220 @@
+# Confines runnel-console's writes of RoleBindings, ServiceAccounts,
+# Deployments, Bundles and Secrets, its creates and patches of Runs, and its
+# patches of Notifiers, to its environment namespaces, and its RoleBindings
+# to the ones the project controller makes. RBAC grants those writes
+# cluster-wide (an environment namespace does not exist before the console
+# makes it), and bind on the nine ClusterRoles holds in every namespace;
+# without this policy the console's account could bind
+# runnel-pull-secret-reader in kube-system to anyone, run a pod as any
+# service account, or start or stop a Run anywhere. Its Secret writes come
+# from runnel-console-secrets, which only the console binds, in environment
+# namespaces; the policy holds them there should someone bind it elsewhere.
+# Evaluated for the console's requests only.
+#
+# 1. Create, update and delete of these kinds (create and update, of
+#    Runs: a patch is an update; the console patches only spec.cancel, and
+#    the Run's CRD keeps every other spec field immutable; rule 4 holds
+#    its metadata; and update, of Notifiers, which rule 5 holds) are
+#    refused unless the object's namespace is labelled
+#    runnel.stream/owner-project (which only the console may set:
+#    console-guard.yaml). The exceptions: Secrets in runnel-registries,
+#    the registry pull secrets it writes there (registries-namespace.yaml),
+#    and Secrets in runnel-credentials, the credentials' material it writes
+#    there without reading (credentials-namespace.yaml); nothing else of
+#    its kinds there.
+# 2. A RoleBinding it creates or updates is one of the table the
+#    controller makes (internal/console/projects, bindings): its name (the
+#    ClusterRole's followed by .runnel-console, the variable
+#    consoleBindings), the ClusterRole it refers to, and exactly one
+#    subject:
+#      runnel-environment-operator.runnel-console     -> runnel-environment-operator     -> runnel-system/runnel-operator
+#      runnel-pull-secret-reader.runnel-console       -> runnel-pull-secret-reader       -> runnel-system/runnel-operator
+#      runnel-pull-secret-writer.runnel-console       -> runnel-pull-secret-writer       -> runnel-system/runnel-operator
+#      runnel-environment-coordinator.runnel-console  -> runnel-environment-coordinator  -> runnel-system/runnel-coordinator
+#      runnel-console-secrets.runnel-console          -> runnel-console-secrets          -> runnel-system/runnel-console
+#      runnel-console-reader.runnel-console           -> runnel-console-reader           -> runnel-system/runnel-console
+#      runnel-stream-reader.runnel-console            -> runnel-stream-reader            -> runnel-system/runnel-console
+#      runnel-queue-pusher.runnel-console             -> runnel-queue-pusher             -> runnel-system/runnel-console
+#      runnel-applier.runnel-console                  -> runnel-applier                  -> <its own namespace>/runnel-applier
+#    A RoleBinding named after the ClusterRole alone is a person's (the
+#    docs of runnel-stream-reader, runnel-queue-pusher and
+#    runnel-pull-secret-reader name theirs so); the console never makes or
+#    changes one, and deletes one only when it made it itself under an
+#    older name (owner labels).
+# 3. A Deployment it creates or updates is the applier: named
+#    runnel-applier, running as the service account runnel-applier, with
+#    exactly one container, no init containers, no volumes, no
+#    imagePullSecrets, no envFrom and no env entry from a secretKeyRef (so
+#    it cannot be made to read a Secret of the namespace), with no
+#    host network, PID or IPC namespace, no pod-level
+#    Unconfined seccomp profile, and every container (init and ephemeral
+#    ones too) with allowPrivilegeEscalation set to false (unset can mean
+#    true), not privileged, adding no capabilities, without hostPort, an
+#    Unconfined seccomp profile or a procMount other than Default. The image is not checked
+#    (the console's --applier-image chooses it). The namespace also
+#    enforces baseline Pod Security (console-guard.yaml), which the API
+#    server applies to the pods themselves.
+# 4. A Run it updates (patches) ends with spec.cancel true and the same
+#    labels, annotations, finalizers and owner references as before: the
+#    patch right serves stopping a Run and nothing else (no stripping the
+#    operator's finalizer, no relabelling a Run out of its owner's view).
+# 5. A Notifier it updates (patches) keeps its spec, labels, finalizers,
+#    owner references and every annotation but runnel.stream/test-delivery:
+#    the patch right serves setting, changing or removing that annotation,
+#    which asks the operator for a test delivery, and nothing else.
+#
+# Rule 1 relies on the namespace guard (console-guard.yaml): only it keeps
+# others from labelling a namespace runnel.stream/owner-project.
+#
+# The username and the subjects name runnel-system; an overlay that moves
+# the console must patch them (see console-guard.yaml).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: runnel-console-scope
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        resources: [rolebindings]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [serviceaccounts]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        resources: [deployments]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [runnel.stream]
+        apiVersions: [v1alpha1]
+        resources: [bundles]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        resources: [secrets]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [runnel.stream]
+        apiVersions: [v1alpha1]
+        resources: [runs]
+        operations: [CREATE, UPDATE]
+      - apiGroups: [runnel.stream]
+        apiVersions: [v1alpha1]
+        resources: [notifiers]
+        operations: [UPDATE]
+  matchConditions:
+    - name: console
+      expression: request.userInfo.username == 'system:serviceaccount:runnel-system:runnel-console'
+  variables:
+    - name: consoleBindings
+      expression: >-
+        {'runnel-environment-operator.runnel-console': 'runnel-environment-operator',
+        'runnel-pull-secret-reader.runnel-console': 'runnel-pull-secret-reader',
+        'runnel-pull-secret-writer.runnel-console': 'runnel-pull-secret-writer',
+        'runnel-environment-coordinator.runnel-console': 'runnel-environment-coordinator',
+        'runnel-console-secrets.runnel-console': 'runnel-console-secrets',
+        'runnel-console-reader.runnel-console': 'runnel-console-reader',
+        'runnel-stream-reader.runnel-console': 'runnel-stream-reader',
+        'runnel-queue-pusher.runnel-console': 'runnel-queue-pusher',
+        'runnel-applier.runnel-console': 'runnel-applier'}
+  validations:
+    - expression: >-
+        (namespaceObject != null &&
+        namespaceObject.metadata.?labels[?'runnel.stream/owner-project'].hasValue()) ||
+        (request.resource.resource == 'secrets' && request.namespace in ['runnel-registries', 'runnel-credentials'])
+      message: runnel-console may write RoleBindings, ServiceAccounts, Deployments, Bundles, Secrets, Runs and Notifiers only in namespaces labelled runnel.stream/owner-project, and Secrets in runnel-registries and runnel-credentials
+    - expression: >-
+        request.resource.resource != 'rolebindings' || request.operation == 'DELETE' ||
+        (object.roleRef.apiGroup == 'rbac.authorization.k8s.io' &&
+        object.roleRef.kind == 'ClusterRole' &&
+        object.metadata.name in variables.consoleBindings && object.roleRef.name == variables.consoleBindings[object.metadata.name] &&
+        has(object.subjects) && size(object.subjects) == 1 &&
+        object.subjects[0].kind == 'ServiceAccount' &&
+        (
+        (object.roleRef.name in ['runnel-environment-operator', 'runnel-pull-secret-reader', 'runnel-pull-secret-writer'] &&
+        object.subjects[0].name == 'runnel-operator' &&
+        object.subjects[0].?namespace.orValue('') == 'runnel-system') ||
+        (object.roleRef.name == 'runnel-environment-coordinator' &&
+        object.subjects[0].name == 'runnel-coordinator' &&
+        object.subjects[0].?namespace.orValue('') == 'runnel-system') ||
+        (object.roleRef.name in ['runnel-console-secrets', 'runnel-console-reader',
+        'runnel-stream-reader', 'runnel-queue-pusher'] &&
+        object.subjects[0].name == 'runnel-console' &&
+        object.subjects[0].?namespace.orValue('') == 'runnel-system') ||
+        (object.roleRef.name == 'runnel-applier' &&
+        object.subjects[0].name == 'runnel-applier' &&
+        object.subjects[0].?namespace.orValue('') == request.namespace)
+        ))
+      message: runnel-console may make only the RoleBindings of an environment, each named <ClusterRole>.runnel-console after one of its nine ClusterRoles, with its fixed subject
+    - expression: >-
+        request.resource.resource != 'deployments' || request.operation == 'DELETE' ||
+        (object.metadata.name == 'runnel-applier' &&
+        object.spec.template.spec.?serviceAccountName.orValue('') == 'runnel-applier' &&
+        !object.spec.template.spec.?hostNetwork.orValue(false) &&
+        !object.spec.template.spec.?hostPID.orValue(false) &&
+        !object.spec.template.spec.?hostIPC.orValue(false) &&
+        object.spec.template.spec.?securityContext.?seccompProfile.?type.orValue('') != 'Unconfined' &&
+        (!has(object.spec.template.spec.volumes) || size(object.spec.template.spec.volumes) == 0) &&
+        size(object.spec.template.spec.containers) == 1 &&
+        (!has(object.spec.template.spec.initContainers) || size(object.spec.template.spec.initContainers) == 0) &&
+        (!has(object.spec.template.spec.imagePullSecrets) || size(object.spec.template.spec.imagePullSecrets) == 0) &&
+        object.spec.template.spec.containers.all(c,
+        (!has(c.envFrom) || size(c.envFrom) == 0) &&
+        (!has(c.env) || c.env.all(e, !e.?valueFrom.?secretKeyRef.hasValue())) &&
+        c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+        !c.?securityContext.?privileged.orValue(false) &&
+        (!c.?securityContext.?capabilities.?add.hasValue() || size(c.securityContext.capabilities.add) == 0) &&
+        c.?securityContext.?seccompProfile.?type.orValue('') != 'Unconfined' &&
+        c.?securityContext.?procMount.orValue('Default') == 'Default' &&
+        (!has(c.ports) || c.ports.all(p, p.?hostPort.orValue(0) == 0))) &&
+        (!has(object.spec.template.spec.initContainers) ||
+        object.spec.template.spec.initContainers.all(c,
+        c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+        !c.?securityContext.?privileged.orValue(false) &&
+        (!c.?securityContext.?capabilities.?add.hasValue() || size(c.securityContext.capabilities.add) == 0) &&
+        c.?securityContext.?seccompProfile.?type.orValue('') != 'Unconfined' &&
+        c.?securityContext.?procMount.orValue('Default') == 'Default' &&
+        (!has(c.ports) || c.ports.all(p, p.?hostPort.orValue(0) == 0)))) &&
+        (!has(object.spec.template.spec.ephemeralContainers) ||
+        object.spec.template.spec.ephemeralContainers.all(c,
+        c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+        !c.?securityContext.?privileged.orValue(false) &&
+        (!c.?securityContext.?capabilities.?add.hasValue() || size(c.securityContext.capabilities.add) == 0) &&
+        c.?securityContext.?seccompProfile.?type.orValue('') != 'Unconfined' &&
+        c.?securityContext.?procMount.orValue('Default') == 'Default' &&
+        (!has(c.ports) || c.ports.all(p, p.?hostPort.orValue(0) == 0)))))
+      message: runnel-console may make only the applier's Deployment, named and running as runnel-applier, with one container and no init containers, volumes, envFrom, env from a Secret or imagePullSecrets, without host namespaces, host ports, privileged containers, privilege escalation (it must be set false), added capabilities, Unconfined seccomp or unmasked /proc
+    - expression: >-
+        request.resource.resource != 'runs' || request.operation != 'UPDATE' ||
+        (object.spec.?cancel.orValue(false) == true &&
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]))
+      message: runnel-console may change a Run only by setting spec.cancel; its labels, annotations, finalizers and owner references stay as they are
+    - expression: >-
+        request.resource.resource != 'notifiers' ||
+        (object.spec == oldObject.spec &&
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+        object.metadata.?annotations.orValue({}).all(k, k == 'runnel.stream/test-delivery' ||
+        (k in oldObject.metadata.?annotations.orValue({}) &&
+        oldObject.metadata.?annotations.orValue({})[k] == object.metadata.?annotations.orValue({})[k])) &&
+        oldObject.metadata.?annotations.orValue({}).all(k, k == 'runnel.stream/test-delivery' ||
+        k in object.metadata.?annotations.orValue({})))
+      message: runnel-console may change a Notifier only by setting, changing or removing its runnel.stream/test-delivery annotation; its spec, labels, other annotations, finalizers and owner references stay as they are
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: runnel-console-scope
+  labels:
+    app.kubernetes.io/part-of: runnel
+spec:
+  policyName: runnel-console-scope
+  validationActions: [Deny]

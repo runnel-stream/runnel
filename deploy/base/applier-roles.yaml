@@ -1,0 +1,61 @@
+# The ClusterRoles runnel-console binds in each environment namespace of a
+# Project besides runnel-environment-operator, runnel-environment-coordinator,
+# runnel-pull-secret-reader and runnel-pull-secret-writer. Runnel binds
+# neither here: the console makes a RoleBinding to each in the namespace, so
+# the rights hold there only. The console holds `bind` on exactly the nine
+# ClusterRoles it binds (these, the four above, runnel-stream-reader and runnel-queue-pusher;
+# console.yaml), not the rights themselves.
+
+# The applier (runnel-applier, one per environment namespace) applies the
+# environment's Bundle server-side (patch, and create for an object it makes),
+# prunes the Pipelines, Queues, Schedules and Notifiers it applied (delete),
+# reads them back (get, list, watch through its cache), reads its Bundle and
+# writes the Bundle's status. It touches only objects labelled
+# runnel.stream/bundle=runnel; that rule is its code's, not RBAC's.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-applier
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [runnel.stream]
+    resources: [pipelines, queues, schedules, notifiers]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [runnel.stream]
+    resources: [bundles]
+    verbs: [get, list, watch]
+  - apiGroups: [runnel.stream]
+    resources: [bundles/status]
+    verbs: [update]
+---
+# The console writes an environment's Secrets (its secrets screen, a later
+# version) but never reads them: no get, list or watch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-console-secrets
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, update, patch, delete]
+---
+# What the console reads in an environment namespace besides Runnel's own
+# kinds (which it reads cluster-wide), for its node logs: it lists a node's
+# pods and gets the newest one's log. Bound per environment namespace, so
+# it reads no pod or log elsewhere (kube-system included).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runnel-console-reader
+  labels:
+    app.kubernetes.io/part-of: runnel
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]

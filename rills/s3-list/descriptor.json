@@ -1,0 +1,61 @@
+{
+  "name": "s3-list",
+  "version": "0.1.0",
+  "category": "source",
+  "title": "S3 list",
+  "description": "Writes one JSON row per Amazon S3 object under a prefix.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "aws",
+      "name": "S3 list",
+      "permissions": {
+        "actions": [
+          "s3:ListBucket"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "recovery": "atomic",
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# s3-list\n\nLists an Amazon S3 bucket and writes one JSON row per object, in key\norder:\n\n```json\n{\"bucket\":\"my-data\",\"key\":\"in/a.csv\",\"url\":\"s3://my-data/in/a.csv\",\"size\":1024,\"etag\":\"900150983cd24fb0d6963f7d28e17f72\",\"lastModified\":\"2026-12-22T12:00:00Z\",\"storageClass\":\"STANDARD\"}\n```\n\n`etag` is without its quotes, `lastModified` in UTC; `storageClass` is\nabsent when S3 gives none. Keys ending in `/` (folder placeholders) are\nlisted like any other object.\n\nWith a `delimiter` (usually `/`), objects deeper than the prefix are\nlisted once per common prefix instead:\n`{\"bucket\":\"my-data\",\"prefix\":\"in/2026/\",\"url\":\"s3://my-data/in/2026/\"}`.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `bucket` | string | required |\n| `prefix` | string | only keys starting with it |\n| `delimiter` | string | group keys by it after the prefix |\n| `region` | string | the bucket's region; default `AWS_REGION`, else `AWS_DEFAULT_REGION`; one of the three is required |\n\n```json\n{\"bucket\": \"my-data\", \"prefix\": \"in/\", \"delimiter\": \"/\", \"region\": \"eu-west-1\"}\n```\n\nA missing bucket fails the node (exit 1); a prefix with no object under it\nwrites nothing. Credentials come from the node's `aws` credential, through\nthe AWS SDK's default chain. Its session policy allows `s3:ListBucket`.\n\nThe node is `atomic`: a listing can change between attempts, so its rows\nare passed on once it has listed everything.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "bucket"
+    ],
+    "properties": {
+      "bucket": {
+        "title": "Bucket",
+        "description": "The Amazon S3 bucket to list.",
+        "type": "string",
+        "minLength": 3
+      },
+      "prefix": {
+        "title": "Prefix",
+        "description": "List only object keys that start with it; absent: the whole bucket.",
+        "type": "string"
+      },
+      "delimiter": {
+        "title": "Delimiter",
+        "description": "Group keys by it after the prefix (usually /): deeper objects are listed once per common prefix.",
+        "type": "string"
+      },
+      "region": {
+        "title": "Region",
+        "description": "The bucket's AWS region; absent: AWS_REGION, else AWS_DEFAULT_REGION.",
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

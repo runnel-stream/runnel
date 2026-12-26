@@ -1,0 +1,15 @@
+# A queue that starts one Run of the pipeline `fetch` per item, two at a
+# time. Every field but pipelineRef has a default; see
+# docs/guide/queues.md, "Declaring a queue".
+apiVersion: runnel.stream/v1alpha1
+kind: Queue
+metadata:
+  name: fetch
+spec:
+  pipelineRef: {name: fetch}
+  maxConcurrent: 2
+  maxAttempts: 3
+  retryBackoff: {min: 10s, max: 10m}
+  itemTimeout: 10m
+  keepFinished: 720h
+  keepRuns: 24h

@@ -1,0 +1,63 @@
+# The operator, the coordinator and the console in namespace runnel-system,
+# the namespace runnel-registries for the pull secrets of RillRegistries
+# (registries-namespace.yaml), the namespace runnel-credentials for the
+# long-lived material of Credentials (credentials-namespace.yaml), and the
+# credential broker's ServiceAccount and rights (broker-rbac.yaml) and its
+# Deployment (broker.yaml). run-pods-policy.yaml keeps the making of pods
+# of Runs to the operator.
+#
+# The coordinator reads its S3 settings from the ConfigMap runnel-storage
+# (keys endpoint, bucket, region, pathStyle) and its credentials from the
+# Secret runnel-storage (keys accessKeyID, secretAccessKey), both in
+# runnel-system. This base ships neither: an overlay provides them (see
+# ../dev for an example).
+#
+# crd/ is a copy of ../crd, made by `make manifests`: kustomize reads no file
+# outside this directory, and ../crd holds only generated files. The deploy
+# test fails when the copy differs.
+#
+# Neither has rights in an environment namespace until it is enrolled: the
+# rules are the ClusterRoles of environment-roles.yaml, bound to nobody here.
+# To enrol a namespace by hand, apply ../project there with
+# `kubectl apply -n <namespace> -k deploy/project`, then label it
+# runnel.stream/environment=enabled (see ../README.md). runnel-console
+# (console.yaml) does the same for each environment of a Project, binding
+# the ClusterRoles of environment-roles.yaml, pull-secret-reader.yaml and
+# applier-roles.yaml there; console-guard.yaml and console-scope.yaml keep
+# it to its own namespaces.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - crd/runnel.stream_pipelines.yaml
+  - crd/runnel.stream_runs.yaml
+  - crd/runnel.stream_queues.yaml
+  - crd/runnel.stream_schedules.yaml
+  - crd/runnel.stream_notifiers.yaml
+  - crd/runnel.stream_projects.yaml
+  - crd/runnel.stream_bundles.yaml
+  - crd/runnel.stream_nodeclasses.yaml
+  - crd/runnel.stream_rillregistries.yaml
+  - crd/runnel.stream_rills.yaml
+  - crd/runnel.stream_credentials.yaml
+  - crd/runnel.stream_pricelists.yaml
+  - namespace.yaml
+  - registries-namespace.yaml
+  - credentials-namespace.yaml
+  - operator-rbac.yaml
+  - pull-secret-reader.yaml
+  - operator-pull-secrets.yaml
+  - environment-roles.yaml
+  - stream-reader.yaml
+  - queue-roles.yaml
+  - operator.yaml
+  - coordinator-rbac.yaml
+  - coordinator-lease-policy.yaml
+  - coordinator.yaml
+  - broker-rbac.yaml
+  - broker.yaml
+  - run-pods-policy.yaml
+  - applier-roles.yaml
+  - console.yaml
+  - console-guard.yaml
+  - console-scope.yaml
+  - networkpolicy.yaml

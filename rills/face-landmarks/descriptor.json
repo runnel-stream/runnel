@@ -1,0 +1,64 @@
+{
+  "name": "face-landmarks",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Face landmarks",
+  "description": "Reads a video and writes one JSON row per frame with the faces found: box, blendshapes, head pose and optional landmarks.",
+  "input": {
+    "mediaType": "*/*"
+  },
+  "recovery": "atomic",
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# face-landmarks\n\nReads one video file's bytes and writes one JSON row per processed frame\nwith the faces MediaPipe Face Landmarker finds in it (on the CPU), frames\nwithout a face included, then a summary row:\n\n```json\n{\"frame\":120,\"t\":4.0,\"faces\":[{\"box\":[0.31,0.22,0.18,0.3],\"blendshapes\":{\"_neutral\":0.0001,\"browDownLeft\":0.0312},\"pose\":[0.99,0.01,-0.12,1.2,-0.01,1.0,0.03,-3.4,0.12,-0.03,0.99,-41.7,0,0,0,1]}]}\n{\"summary\":{\"frames\":300,\"processed\":300,\"withFace\":287,\"fps\":30.0,\"width\":640,\"height\":360}}\n```\n\n- `frame`: the frame's index in the video, from 0.\n- `t`: the frame's time from the decoder, in seconds, 3 decimals (a video\n  with a variable frame rate keeps its real times). Where the decoder gives\n  none, or one that does not grow, it is `frame / fps`; `t` always grows.\n- `faces`: one object per face, ordered left to right by the centre of\n  `box`.\n- `box`: `[x, y, width, height]` of the face's points, as fractions of the\n  frame's width and height, 4 decimals. A face partly out of the frame can\n  give values below 0 or above 1.\n- `blendshapes`: every expression score MediaPipe gives, by its name, 0 to\n  1, 4 decimals (52, `_neutral` among them).\n- `pose`: the face's 4x4 transformation matrix, row by row (16 numbers, 6\n  decimals): rotation and translation of a canonical face (in\n  centimetres).\n- `landmarks`, only when asked: the 478 points as `[x, y, z]`, `x` and `y`\n  normalised to the frame, 4 decimals.\n\nThe summary row ends the output, so a consumer can tell a complete\nresult: `frames` decoded, `processed` (after `fps` sampling), `withFace`\n(processed frames with at least one face), the video's `fps`, `width` and\n`height`.\n\nMediaPipe gives no identity across frames: the first face of one row need\nnot be the same person as the first face of the next. With more than one\nface, the left-to-right order tells people apart only while they keep\ntheir sides.\n\n## Input\n\nAny container and codec the image's OpenCV (FFmpeg) opens: mp4 (H.264,\nMPEG-4), webm (VP8, VP9), mkv, mov, avi. The input is spooled to a file in\nthe temporary directory first (the decoder needs to seek) and removed when\nthe node ends, whether it succeeds, fails or is stopped. An empty input,\nor one the decoder cannot open, fails the node (exit 1).\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `fps` | number above 0 | process frames at about this rate, sampled by time; default every frame |\n| `faces` | 1 to 4 | how many faces are looked for; default 1 |\n| `blendshapes` | boolean | default true |\n| `pose` | boolean | default true |\n| `landmarks` | boolean | default false: the 478 points, large rows |\n| `minConfidence` | 0 to 1 | for detection, presence and tracking; default 0.5 |\n\n```json\n{\"fps\": 10, \"faces\": 2}\n```\n\nWith `fps`, a frame is processed when it is the first of its\n`1/fps` step of the video's timeline; the others are still decoded\n(codecs need them) but not converted or read for faces. When the\ncontainer gives no frame rate, the steps are taken from the frames'\ntimes alone (and `t` from the decoder's times, or `frame / 30` where it\ngives none); the summary's `fps` is then 0.\n\nAn unknown field or a value of the wrong type (`null` included) fails\nthe node before the input is read.\n\n## Resources\n\nThe node keeps its one video on its disk while it runs: request\n`resources.requests[\"ephemeral-storage\"]` of at least the largest input\nvideo's size, with some room to spare.\n\nMemory does not grow with the video's length: frames are decoded and\nread one at a time. Measured at the build, a 10-second 640x360 video at\n30 fps with a face in every frame, on 2 CPUs of an arm64 development\nmachine, peaked at about 100 MB (the spooled file's page cache\nincluded) and took 3.4 s (4 s with `faces: 4` and `landmarks`); a\nrequest of 512 MiB leaves room for larger frames. Time grows with the frames processed: `fps` lowers it.\n\nThe model is in the image; the node needs no network. Progress is logged\nabout every 10 seconds. The node is `atomic`: its rows are passed on once\nthe whole video is read, and a failed node starts again from the start.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "fps": {
+        "title": "Frames per second",
+        "description": "Process frames at about this rate, sampled from the video's timeline; empty processes every frame.",
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "faces": {
+        "title": "Faces",
+        "description": "How many faces are looked for in each frame, 1 to 4; default 1.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "default": 1
+      },
+      "blendshapes": {
+        "title": "Blendshapes",
+        "description": "Write each face's blendshape scores (52 named expressions, 0 to 1); default true.",
+        "type": "boolean",
+        "default": true
+      },
+      "pose": {
+        "title": "Pose",
+        "description": "Write each face's 4x4 transformation matrix, row by row (head rotation and position); default true.",
+        "type": "boolean",
+        "default": true
+      },
+      "landmarks": {
+        "title": "Landmarks",
+        "description": "Write each face's 478 points as [x, y, z], normalised to the frame (large rows); default false.",
+        "type": "boolean",
+        "default": false
+      },
+      "minConfidence": {
+        "title": "Minimum confidence",
+        "description": "The least confidence, 0 to 1, for a face to be detected, kept and tracked; default 0.5.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.5
+      }
+    }
+  }
+}

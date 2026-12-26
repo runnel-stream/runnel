@@ -1,0 +1,106 @@
+{
+  "name": "zip-read",
+  "version": "0.1.0",
+  "category": "source",
+  "title": "Zip read",
+  "description": "Writes the content of files of a zip archive on an HTTP server, one after another, read by range requests.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "static",
+      "name": "Token or login",
+      "optional": true
+    }
+  ],
+  "recovery": "replay",
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "*/*"
+    }
+  ],
+  "docs": "# zip-read\n\nReads files out of a zip archive on an HTTP server by range requests and\nwrites their content, decompressed, one file after another (nothing is\nput between them). Only the archive's index and the files asked for are\nread, never the whole archive.\n\nGive one of:\n\n- `member`: one file's name;\n- `members`: several, in the order given (a name may come twice).\n\nNames are whole names as `zip-list` writes them (`dir/clip.mp4`). Every\nname is looked up before anything is written: a name that is not in the\nzip, a directory, an encrypted file, or a compression method other than\nstore or deflate fails the node (exit 1), naming the file, and writes\nnothing. Each file's size and CRC-32 are checked at its end; a mismatch\nfails the node, naming the file.\n\nFiles are joined byte for byte: a file whose last line lacks a line end\nmerges that line with the next file's first line.\n\nThe server must support range requests: one that answers `200` with the\nwhole archive, or gives no total size, fails the node and nothing more is\nread. Each file is read as one streaming request; a stream that breaks is\nresumed from the next byte, up to 5 tries, counted anew after each 1 MiB\nof progress.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `url` | http or https URL | the zip; required |\n| `member` | string | one file's name |\n| `members` | list of strings | several files' names |\n| `headers` | object | extra request headers, never logged; not `Range`, `If-Range`, `Accept-Encoding` or `Authorization` |\n| `auth` | object | see below |\n\n```json\n{\"url\": \"https://data.example.com/a.zip\", \"member\": \"dir/clip.mp4\"}\n```\n\nA missing `url`, a `url` with a user name or password (use `auth`), both\nor neither of `member` and `members`, or an empty name fails the node\nbefore any request.\n\n## Auth\n\nThe secret comes from a `static` credential the node is given, as files\nunder `/runnel/credentials/<credential>/`, the same as the `http` rill:\n\n| `auth.type` | sends | files |\n|---|---|---|\n| `bearer` | `Authorization: Bearer <token>` | `<key>` (default `token`) |\n| `header` | `<auth.header>: <token>` | `<key>` (default `token`) |\n| `basic` | `Authorization: Basic ...` | `username` and `password` |\n\n`auth` needs an `https` URL.\n\n## Redirects\n\nRedirects are followed, at most 10. `auth` and `headers` are sent only to\nthe configured URL's own host: a redirect to another host (a storage host\nbehind a signed address, say) is followed without them. This differs from\n`http`, which refuses other hosts. The address the redirects end at is\nkept for the later requests; when it answers 401 or 403 (a signed address\nthat expired), the redirects are followed again from the configured URL.\n\nConnection errors, timeouts and 429, 500, 502, 503 and 504 are tried\nagain, up to 5 times per request (`Retry-After` honoured up to 60 s).\nAn archive whose size or `ETag` changes during the run fails the node.\nLogs show host and path only (no query), each file's name and size, and\ncounts.\n\n## Example: one file per Queue item\n\nWith `zip-list` rows as a Queue's items, the Pipeline's `zip-read` node\ntakes:\n\n```json\n{\"url\": \"{{$.url}}\", \"member\": \"{{$.name}}\"}\n```\n\nThe node is replayed after a failure: the archive must not change while\nthe Run runs.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "url"
+    ],
+    "properties": {
+      "url": {
+        "title": "URL",
+        "description": "The zip archive: an http or https URL whose server supports range requests.",
+        "type": "string",
+        "pattern": "^https?://"
+      },
+      "member": {
+        "title": "Member",
+        "description": "The whole name of one file in the zip (dir/clip.mp4); give one of Member or Members.",
+        "type": "string",
+        "minLength": 1
+      },
+      "members": {
+        "title": "Members",
+        "description": "The names of several files, written one after another in the order given; give one of Member or Members.",
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "headers": {
+        "title": "Headers",
+        "description": "Extra request headers: name to value, sent only to the URL's own host and never logged.",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "auth": {
+        "title": "Auth",
+        "description": "Sends a secret from a static credential the node is given, only to the URL's own host; needs an https URL.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "credential",
+          "type"
+        ],
+        "properties": {
+          "credential": {
+            "title": "Credential",
+            "description": "The name of the node's static credential whose files hold the secret.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+          },
+          "type": {
+            "title": "Type",
+            "description": "How the secret is sent: Authorization Bearer, Authorization Basic (keys username and password), or a header of its own.",
+            "enum": [
+              "bearer",
+              "basic",
+              "header"
+            ],
+            "x-enumTitles": [
+              "Bearer token",
+              "Basic (username and password)",
+              "Custom header"
+            ]
+          },
+          "key": {
+            "title": "Key",
+            "description": "For bearer and header: the credential's key (file) that holds the token; default token; not for basic.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+          },
+          "header": {
+            "title": "Header",
+            "description": "For type header: the name of the header the token is sent in.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$"
+          }
+        }
+      }
+    }
+  }
+}
