@@ -140,6 +140,10 @@ type NotifierReconciler struct {
 	// Notifier, dropped when it is gone.
 	sentMu sync.Mutex
 	sent   map[types.NamespacedName]sentTest
+	// told is, by Notifier, the try (UID and token) whose Event was
+	// emitted: the pass that sent it and a later pass may both write its
+	// outcome, and one Event tells of one try.
+	told map[types.NamespacedName]string
 	// testSlots bounds the test deliveries in flight per namespace.
 	testSlots nsSlots
 	// testing are the Notifiers whose test send is in flight; sends counts
@@ -597,6 +601,9 @@ func (r *NotifierReconciler) answer(ctx context.Context, n *v1alpha1.Notifier, s
 		logger.Error(err, "writing the outcome of a test delivery: it is written again later, not sent again")
 		return r.recheck()
 	}
+	if !r.tellOnce(key, sent) {
+		return 0
+	}
 	if delivered {
 		r.Recorder.Eventf(n, nil, corev1.EventTypeNormal, eventTestDelivered, notifyEventAction, "test delivered: %s", msg)
 	} else {
@@ -638,10 +645,27 @@ func (r *NotifierReconciler) remember(key types.NamespacedName, s sentTest) {
 	r.sent[key] = s
 }
 
+// tellOnce says whether the Event of the try s is still to be emitted,
+// and records that it now is.
+func (r *NotifierReconciler) tellOnce(key types.NamespacedName, s sentTest) bool {
+	r.sentMu.Lock()
+	defer r.sentMu.Unlock()
+	id := string(s.uid) + "/" + s.token
+	if r.told[key] == id {
+		return false
+	}
+	if r.told == nil {
+		r.told = map[types.NamespacedName]string{}
+	}
+	r.told[key] = id
+	return true
+}
+
 func (r *NotifierReconciler) forget(key types.NamespacedName) {
 	r.sentMu.Lock()
 	defer r.sentMu.Unlock()
 	delete(r.sent, key)
+	delete(r.told, key)
 }
 
 func (r *NotifierReconciler) testInterval() time.Duration {

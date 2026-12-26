@@ -150,3 +150,11 @@ func TestCostDispatched(t *testing.T) {
 	require.Equal(t, 2, code)
 	require.Contains(t, errOut, "--project")
 }
+
+func TestVersion(t *testing.T) {
+	code, out, errOut := call("version")
+	require.Equal(t, 0, code)
+	// A test binary is no release: it reports dev.
+	require.Equal(t, "runnel dev\n", out)
+	require.Empty(t, errOut)
+}

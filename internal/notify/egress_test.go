@@ -573,51 +573,54 @@ func TestFixedFailureMessages(t *testing.T) {
 		name string
 		send func() Result
 		want string
+		// alt is a second message that is also right: which fault of a
+		// certificate with two is named first depends on the platform's verifier.
+		alt string
 	}{
 		{"malformed status line", func() Result {
 			srv, c := rawTLSServer(t, "HTTP/1.1 "+marker+"-https://x/secret-path\r\n\r\n")
 			return c.Send(ctx, srv.URL+"/secret-path", nil, nil)
-		}, "127.0.0.1: bad response from the server"},
+		}, "127.0.0.1: bad response from the server", ""},
 		{"garbage answer", func() Result {
 			srv, c := rawTLSServer(t, marker+" not http at all\r\n\r\n")
 			return c.Send(ctx, srv.URL+"/secret-path", nil, nil)
-		}, "127.0.0.1: bad response from the server"},
+		}, "127.0.0.1: bad response from the server", ""},
 		{"headers too large", func() Result {
 			return bhc.Send(ctx, bigHeader.URL+"/secret-path", nil, nil)
-		}, "127.0.0.1: bad response from the server"},
+		}, "127.0.0.1: bad response from the server", ""},
 		{"plain http answer to https", func() Result {
 			return newClient(anyAddr, hooks{}).Send(ctx, plainAsTLS+"/secret-path", nil, nil)
-		}, "127.0.0.1: bad response from the server"},
+		}, "127.0.0.1: bad response from the server", ""},
 		{"not TLS at all", func() Result {
 			return newClient(anyAddr, hooks{}).Send(ctx, "https://"+garbage+"/secret-path", nil, nil)
-		}, "127.0.0.1: TLS handshake failed"},
+		}, "127.0.0.1: TLS handshake failed", ""},
 		{"untrusted certificate", func() Result {
 			return newClient(anyAddr, hooks{}).Send(ctx, certSrv.URL+"/secret-path", nil, nil)
-		}, "127.0.0.1: TLS: certificate not trusted"},
+		}, "127.0.0.1: TLS: certificate not trusted", "127.0.0.1: TLS: certificate is not valid for this host"},
 		{"certificate for another host", func() Result {
 			return newClient(anyAddr, hooks{roots: markerRoots}).Send(ctx, certSrv.URL+"/secret-path", nil, nil)
-		}, "127.0.0.1: TLS: certificate is not valid for this host"},
+		}, "127.0.0.1: TLS: certificate is not valid for this host", ""},
 		{"no such host", func() Result {
 			return newClient(Options{}, hooks{resolver: fakeDNS(3)}).Send(ctx, "https://hooks.example.com/secret-path", nil, nil)
-		}, "hooks.example.com: DNS: no such host"},
+		}, "hooks.example.com: DNS: no such host", ""},
 		{"DNS server failure", func() Result {
 			return newClient(Options{}, hooks{resolver: fakeDNS(2)}).Send(ctx, "https://hooks.example.com/secret-path", nil, nil)
-		}, "hooks.example.com: DNS lookup failed"},
+		}, "hooks.example.com: DNS lookup failed", ""},
 		{"connection reset", func() Result {
 			return newClient(anyAddr, hooks{}).Send(ctx, "https://"+reset+"/secret-path", nil, nil)
-		}, "127.0.0.1: connection reset"},
+		}, "127.0.0.1: connection reset", ""},
 		{"connection refused", func() Result {
 			return newClient(anyAddr, hooks{}).Send(ctx, "https://"+closed+"/secret-path", nil, nil)
-		}, "127.0.0.1: connection refused"},
+		}, "127.0.0.1: connection refused", ""},
 		{"cancelled", func() Result {
 			cctx, cancel := context.WithCancel(ctx)
 			cancel()
 			return newClient(anyAddr, hooks{}).Send(cctx, "https://"+closed+"/secret-path", nil, nil)
-		}, "127.0.0.1: cancelled"},
+		}, "127.0.0.1: cancelled", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res := c.send()
-			if res.Message != c.want {
+			if res.Message != c.want && (c.alt == "" || res.Message != c.alt) {
 				t.Errorf("message %q, want %q", res.Message, c.want)
 			}
 			if res.Outcome == Delivered {

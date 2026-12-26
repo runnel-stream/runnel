@@ -28,8 +28,8 @@ jobs:
             rills/*/go.sum
       - name: Build
         run: go build ./...
-      - name: API server binaries for the tests
-        run: make envtest
+      - name: Tools the tests need (API server binaries, controller-gen)
+        run: make envtest controller-gen
       - name: Engine
         run: go test -timeout 30m ./...
       - name: Rills with their own module
