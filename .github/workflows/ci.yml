@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            query/go.sum
+            rills/*/go.sum
+      - name: Build
+        run: go build ./...
+      - name: API server binaries for the tests
+        run: make envtest
+      - name: Engine
+        run: go test -timeout 30m ./...
+      - name: Rills with their own module
+        run: |
+          for d in rills/duckdb rills/bigquery rills/kafka rills/mongodb rills/redis; do
+            (cd "$d" && go test -timeout 20m ./...)
+          done
+      - name: Query sidecar
+        run: cd query && go test -timeout 20m ./...
+
+  web:
+    name: Console tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm test -- --run
+        working-directory: web
+      - run: npm run build
+        working-directory: web
