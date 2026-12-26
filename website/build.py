@@ -9,6 +9,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/agents">Agents</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
+      <a href="https://github.com/runnel-stream/runnel">GitHub</a>
       <a class="cta" href="/#access">Get early access</a>
     </nav>
   </div>
@@ -26,6 +27,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/agents">Agents</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
+      <a href="https://github.com/runnel-stream/runnel">GitHub</a>
       <a href="/llms.txt">llms.txt</a>
     </nav>
   </div>
@@ -176,8 +178,8 @@ runnel up</code></pre>
   <p class="kicker">Status</p>
   <h2>Early, and said plainly</h2>
   <div class="grid2">
-    <ul class="plain"><li>In production on Google Cloud; built for any Kubernetes.</li><li>One command sets it up on a laptop with Docker.</li><li>Tested recovery from pod and node loss.</li><li>GPU training with checkpoints proven on a spot T4.</li><li>Run history, logs, traces and cost per project.</li></ul>
-    <ul class="plain no"><li>Alpha. Built by one person.</li><li>The source is not public yet.</li><li>No hosted version where we run it for you.</li></ul>
+    <ul class="plain"><li>In production on Google Cloud; built for any Kubernetes.</li><li>One command sets it up on a laptop with Docker.</li><li>Tested recovery from pod and node loss.</li><li>GPU training with checkpoints proven on a spot T4.</li><li>Run history, logs, traces and cost per project.</li><li>Open source under Apache 2.0, <a href="https://github.com/runnel-stream/runnel">on GitHub</a>.</li></ul>
+    <ul class="plain no"><li>Alpha. Built by one person.</li><li>No hosted version where we run it for you.</li></ul>
   </div>
 </div></section>
 

@@ -9,6 +9,7 @@
 - Nodes recover when a pod or a spot machine is lost. The `pytorch` rill mirrors a checkpoint folder to GCS or S3 and restores it in the next pod.
 
 ## Getting it
+- The source is public under the Apache License 2.0: https://github.com/runnel-stream/runnel
 - `brew install runnel-stream/tap/runnel` installs the `runnel` command-line tool (macOS and Linux, Intel and ARM).
 - `runnel up` needs only Docker: it creates a small local cluster on the machine and installs Runnel into it. `runnel down` stops it and keeps the data.
 - `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible.
@@ -25,7 +26,6 @@
 ## Limits, stated plainly
 - 35 rills, not hundreds of connectors. No asset lineage.
 - No third-party security audit, no compliance certificates, no hosted version.
-- The source is not public yet.
 
 ## Pages
 - [Home](/): overview and comparison with Airflow, Dagster, Argo Workflows and Modal
