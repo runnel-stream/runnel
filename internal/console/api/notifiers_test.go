@@ -226,8 +226,13 @@ func TestNotifierTestRouteSuperseded(t *testing.T) {
 	te.notifier(ns, "ops")
 	ch := te.post("/api/envs/cinelabs/dev/notifiers/ops/test")
 	te.patched(1)
+	// The route's patch may not have reached this client's read yet: wait
+	// for its token, then replace it.
 	var n v1alpha1.Notifier
-	require.NoError(t, te.c.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: "ops"}, &n))
+	require.Eventually(t, func() bool {
+		require.NoError(t, te.c.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: "ops"}, &n))
+		return n.Annotations[names.AnnotationTestDelivery] != ""
+	}, 5*time.Second, 10*time.Millisecond)
 	n.Annotations[names.AnnotationTestDelivery] = "1-other"
 	require.NoError(t, te.c.Update(t.Context(), &n))
 	t0 := time.Now()

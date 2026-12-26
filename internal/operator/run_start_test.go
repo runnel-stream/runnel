@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"k8s.io/client-go/util/retry"
 	"strings"
 	"sync"
 	"testing"
@@ -573,10 +574,14 @@ func TestCancelledWhilePending(t *testing.T) {
 	e.createRun("r1", `{"bucket":"uploads"}`)
 	e.waitRun("r1", "a waiting message", func(r *v1alpha1.Run) bool { return r.Status.Message != "" })
 
-	run := e.getRun("r1")
-	run.Spec.Cancel = true
-	require.NoError(t, e.c.Update(e.ctx, run))
-	run = e.waitPhase("r1", v1alpha1.RunCancelled)
+	// The operator writes the Run's status meanwhile: an update that
+	// conflicts is made again on a fresh read.
+	require.NoError(t, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		run := e.getRun("r1")
+		run.Spec.Cancel = true
+		return e.c.Update(e.ctx, run)
+	}))
+	run := e.waitPhase("r1", v1alpha1.RunCancelled)
 	require.NotNil(t, run.Status.CompletionTime)
 }
 
