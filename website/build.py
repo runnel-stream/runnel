@@ -9,6 +9,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/agents">Agents</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
+      <a href="/recipes">Recipes</a>
       <a class="cta" href="https://github.com/runnel-stream/runnel">Get it on GitHub</a>
     </nav>
   </div>
@@ -26,6 +27,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/agents">Agents</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
+      <a href="/recipes">Recipes</a>
       <a href="https://github.com/runnel-stream/runnel">GitHub</a>
       <a href="/llms.txt">llms.txt</a>
     </nav>
@@ -52,7 +54,7 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 h1{font-size:clamp(34px,5.4vw,58px);line-height:1.06;letter-spacing:-.025em;margin:0 0 18px;font-weight:700}
 h2{font-size:clamp(24px,3vw,32px);line-height:1.2;letter-spacing:-.015em;margin:0 0 12px}
 h3{font-size:18px;margin:0 0 6px}
-p{margin:0 0 14px}.dim{color:var(--dim)}.lead{font-size:19px;color:var(--dim);max-width:640px}
+p{margin:0 0 14px}.dim{color:var(--dim)}.lead{font-size:19px;color:var(--dim);max-width:860px}
 .kicker{font:600 12px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--acc);margin:0 0 16px}
 section{padding:76px 0;border-bottom:1px solid var(--line)}section.tight{padding:56px 0}
 .hero{padding:92px 0 76px}.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
@@ -75,6 +77,8 @@ td.y{color:var(--acc)}td.n{color:var(--dim)}td.us{background:rgba(90,209,192,.05
 ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:9px 0 9px 22px;position:relative;border-bottom:1px solid var(--line)}
 ul.plain li:before{content:"";position:absolute;left:2px;top:19px;width:8px;height:2px;background:var(--acc)}
 ul.plain.no li:before{background:var(--bad)}
+.md h2{font-size:22px;margin:38px 0 12px}.md h2:first-child{margin-top:0}.md ul{padding-left:20px;margin:0 0 14px}.md li{margin:6px 0}.md table{margin:10px 0 18px}.md pre{margin:0 0 16px}.md{max-width:820px}
+a.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--acc)}.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
 .pill{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
 .note{border-left:2px solid var(--acc2);padding:4px 0 4px 16px;color:var(--dim);max-width:720px}
 form.access{display:grid;gap:14px;max-width:520px}form.access label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
@@ -149,7 +153,7 @@ runnel up</code></pre>
   <h2><span data-rill-count>Ready-made</span> nodes, installed once, used by name</h2>
   <p class="lead">A rill is a container with a typed config form. Sources, transforms and sinks for files, buckets, SQL, HTTP, Python, JavaScript and PyTorch.</p>
   <div class="grid3" data-rills data-limit="6"></div>
-  <div class="row"><a class="btn ghost" href="/rills">All rills</a></div>
+  <div class="row"><a class="btn ghost" href="/rills">All rills</a><a class="btn ghost" href="/recipes">Recipes: whole pipelines to start from</a></div>
 </div></section>
 
 <section><div class="wrap">
@@ -302,6 +306,90 @@ RILLS = '''<section class="hero"><div class="wrap">
   <div class="row"><a class="btn" href="https://github.com/runnel-stream/runnel/blob/main/docs/guide/rills.md">How to write a rill</a></div>
 </div></section>'''
 
+import html as _html, os, re, glob
+
+REPO = "https://github.com/runnel-stream/runnel/tree/main/recipes/"
+
+def esc(t):
+    return _html.escape(t, quote=False).replace("{", "&#123;").replace("}", "&#125;")
+
+def inline(t):
+    out = []
+    for i, part in enumerate(re.split(r"`([^`]+)`", t)):
+        if i % 2:
+            out.append("<code>" + esc(part) + "</code>")
+        else:
+            part = esc(part)
+            part = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", part)
+            out.append(part)
+    return "".join(out)
+
+def md(text):
+    """The subset of markdown the recipes' READMEs use."""
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        l = lines[i]
+        if l.startswith("```"):
+            j = i + 1
+            while not lines[j].startswith("```"): j += 1
+            out.append("<pre><code>" + esc("\n".join(lines[i+1:j])) + "</code></pre>"); i = j + 1
+        elif l.startswith("## "):
+            out.append("<h2>" + inline(l[3:]) + "</h2>"); i += 1
+        elif l.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")]); i += 1
+            head, body = rows[0], rows[2:]
+            out.append('<div class="tablewrap"><table><thead><tr>' + "".join("<th>" + inline(c) + "</th>" for c in head) + "</tr></thead><tbody>" +
+                       "".join("<tr>" + "".join("<td>" + inline(c) + "</td>" for c in r) + "</tr>" for r in body) + "</tbody></table></div>")
+        elif l.startswith("- "):
+            items = []
+            while i < len(lines) and (lines[i].startswith("- ") or (lines[i].startswith("  ") and items)):
+                if lines[i].startswith("- "): items.append(lines[i][2:])
+                else: items[-1] += " " + lines[i].strip()
+                i += 1
+            out.append("<ul>" + "".join("<li>" + inline(x) + "</li>" for x in items) + "</ul>")
+        elif not l.strip():
+            i += 1
+        else:
+            para = []
+            while i < len(lines) and lines[i].strip() and not re.match(r"(```|## |\||- )", lines[i]):
+                para.append(lines[i].strip()); i += 1
+            out.append("<p>" + inline(" ".join(para)) + "</p>")
+    return "\n".join(out)
+
+def recipes():
+    out = []
+    for d in sorted(glob.glob("../recipes/*/")):
+        name = os.path.basename(d.rstrip("/"))
+        readme = open(d + "README.md").read()
+        title, summary, body = readme.split("\n", 2)
+        files = [f for f in ("pipeline.yaml", "queue.yaml", "schedule.yaml", "notifier.yaml") if os.path.exists(d + f)]
+        rills = sorted(set(re.findall(r"rill: ([a-z0-9-]+)@", open(d + "pipeline.yaml").read())))
+        out.append({"name": name, "title": title[2:], "summary": summary, "body": body, "rills": rills,
+                    "files": [(f, open(d + f).read()) for f in files]})
+    return out
+
+RECIPES = recipes()
+
+def recipe_page(r):
+    pills = "".join('<span class="pill">' + esc(x) + "</span>" for x in r["rills"])
+    files = "".join("<h3>" + f + "</h3><pre><code>" + esc(t.rstrip("\n")) + "</code></pre>" for f, t in r["files"])
+    return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/recipes">Recipes</a></p><h1>' + esc(r["title"]) + '</h1>'
+            '<p class="lead">' + inline(r["summary"]) + '</p><div class="pills">' + pills + '</div>'
+            '<div class="row"><a class="btn" href="' + REPO + r["name"] + '">Get it on GitHub</a><a class="btn ghost" href="/recipes">All recipes</a></div></div></section>'
+            '<section><div class="wrap"><div class="md">' + md(r["body"]) + '</div></div></section>'
+            '<section><div class="wrap"><h2>The objects</h2><p class="dim">Copy them, change the hosts, buckets and names to yours, and apply them. The names here are examples.</p>'
+            '<div class="md" style="max-width:none">' + files + '</div></div></section>')
+
+RECIPES_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Recipes</p><h1>Pipelines you can start from</h1>'
+    '<p class="lead">Whole pipelines for common jobs, each with the credentials it needs, what to change and where its limits are. Copy one, change the names, apply it.</p></div></section>'
+    '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
+    "".join('<a class="card" href="/recipes/' + r["name"] + '"><h3>' + esc(r["title"]) + '</h3><p class="dim">' + inline(r["summary"]) + '</p><p class="fact">' + " &middot; ".join(r["rills"]) + '</p></a>' for r in RECIPES) +
+    '</div></div></section>'
+    '<section class="tight"><div class="wrap"><h2>They are in the source</h2><p class="lead">Each recipe is a folder of the repository. A test checks every one against the config schemas of the rills it names.</p>'
+    '<div class="row"><a class="btn" href="' + REPO.rstrip("/") + '">Recipes on GitHub</a><a class="btn ghost" href="/rills">All rills</a></div></div></section>')
+
 def page(path, html, title, desc, js=""):
     return {"path": path, "layout": "main", "html": html, "css": "", "js": js, "seo": {"title": title, "description": desc}}
 
@@ -312,7 +400,8 @@ bundle = {
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
     page("/rills", RILLS, "Rills: ready-made pipeline nodes | Runnel", "The catalogue of ready-made Runnel nodes: buckets, SQL, HTTP, Python, JavaScript, PyTorch and more.", RILLS_JS),
-  ],
+    page("/recipes", RECIPES_INDEX, "Pipeline recipes: Postgres to BigQuery, Kafka to Elasticsearch, dbt and more | Runnel", "Ready-made Runnel pipelines for common data jobs: an HTTP API or CSV files into PostgreSQL, PostgreSQL into BigQuery, Kafka into Elasticsearch, dbt with Slack alerts, and PyTorch batch inference from a queue."),
+  ] + [page("/recipes/" + r["name"], recipe_page(r), r["title"] + " pipeline | Runnel recipes", r["summary"]) for r in RECIPES],
   "publish": True,
   "note": "First build of the Runnel marketing site",
 }

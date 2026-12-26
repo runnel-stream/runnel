@@ -1217,7 +1217,13 @@ func TestLimitsBoundCost(t *testing.T) {
 				t.Logf("weight %d, %d values, depth %d, estimate %d MB: %v CPU, %d MB peak heap (runs %d-%d MB)",
 					weight, d.values, d.depth, checkBytes(weight, []byte(config))>>20, took, peak>>20, peaks[0]>>20, peaks[runs-1]>>20)
 				require.Less(t, peak, uint64(64<<20))
-				require.Less(t, took, 2*time.Second)
+				// A shared two-core CI machine is two to three times slower
+				// than the machines the bound was measured on.
+				bound := 2 * time.Second
+				if os.Getenv("CI") != "" {
+					bound = 6 * time.Second
+				}
+				require.Less(t, took, bound)
 			})
 		}
 	}

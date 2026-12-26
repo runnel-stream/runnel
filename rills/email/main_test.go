@@ -602,7 +602,10 @@ func TestTimeouts(t *testing.T) {
 			start := time.Now()
 			r := runEmail(t, options{credentialsDir: creds(t, map[string]string{"ca": ca})}, conf(f, merge(merge(obj{}, short), c.conf)), strings.NewReader(c.in))
 			wantFail(t, r, c.want...)
-			if d := time.Since(start); d > 10*time.Second {
+			// Every case must end well before the 20 s the endless greeting
+			// is given to connect: it ends by its size, not by that time. A
+			// shared CI machine has taken 12 s for it.
+			if d := time.Since(start); d > 18*time.Second {
 				t.Errorf("it took %v", d)
 			}
 			if len(f.emails()) != 0 {

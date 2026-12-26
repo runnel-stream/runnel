@@ -32,3 +32,10 @@
 - [Agents](/agents): what an agent can and cannot do
 - [Your data](/security): where data and credentials live
 - [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL and MySQL, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS
+- [Recipes](/recipes): whole pipelines to start from, each with its YAML, the credentials it needs, what to change and its limits
+- [Recipe: api-to-postgres](/recipes/api-to-postgres): an HTTP API's JSON list upserted into PostgreSQL every hour
+- [Recipe: postgres-to-bigquery](/recipes/postgres-to-bigquery): yesterday's rows of a PostgreSQL table loaded into BigQuery every night
+- [Recipe: kafka-to-elasticsearch](/recipes/kafka-to-elasticsearch): new Kafka messages indexed into Elasticsearch or OpenSearch every five minutes
+- [Recipe: s3-csv-to-postgres](/recipes/s3-csv-to-postgres): CSV files under an S3 prefix upserted into PostgreSQL
+- [Recipe: dbt-then-slack](/recipes/dbt-then-slack): a dbt build every morning, its outcome in Slack, an alert when it fails
+- [Recipe: queue-pytorch-inference](/recipes/queue-pytorch-inference): files scored by a PyTorch model, one run per queue item
