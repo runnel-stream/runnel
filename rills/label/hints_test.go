@@ -13,7 +13,7 @@ import (
 // The starter rills whose config schemas carry the console's form hints:
 // a title and a description on every property, at any depth.
 var annotated = []string{"router", "devnull", "random", "inline", "mock", "duckdb",
-	"js", "python", "json-map", "csv-json", "json-csv", "decompress", "http",
+	"js", "python", "json-map", "json-split", "csv-json", "json-csv", "decompress", "http",
 	"gcs-read", "gcs-list", "gcs-write", "queue-push", "zip-list", "zip-read", "face-landmarks",
 	"s3-read", "s3-list", "s3-write", "pytorch", "sql", "shell", "slack", "sftp", "bigquery", "dbt", "kafka", "email",
 	"mongodb", "redis", "elasticsearch"}
@@ -326,6 +326,10 @@ func TestStarterSchemasKeepConfigs(t *testing.T) {
 		},
 		"json-map": {
 			`{"fields": {"id": "user.id", "city": "user.address.city", "firstTag": "tags.0"}}`,
+		},
+		"json-split": {
+			`{}`,
+			`{"path": "data.rows", "with": {"order_id": "id"}, "missing": "skip"}`,
 		},
 		"csv-json": {
 			`{}`,

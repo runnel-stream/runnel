@@ -46,6 +46,15 @@ type ScheduleSpec struct {
 	// +optional
 	Params *apiextensionsv1.JSON `json:"params,omitempty"`
 
+	// FireParams are params whose value comes from the fire: a param's
+	// name to what it is given, the fire time (time), its date (date) or
+	// the date of the day before (previousDate). They are added to Params
+	// for each Run, and win over a param of the same name there. The time
+	// is the fire time the cron names, not when the Run was made.
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	FireParams map[string]ScheduleFireValue `json:"fireParams,omitempty"`
+
 	// Suspend, when true, stops every fire. Default false. Lifting it
 	// never fires for a time before the resume.
 	// +kubebuilder:default=false
@@ -78,6 +87,20 @@ type ScheduleSpec struct {
 	// +optional
 	MaxRestarts *int32 `json:"maxRestarts,omitempty"`
 }
+
+// ScheduleFireValue is what a param of FireParams is given.
+// +kubebuilder:validation:Enum=time;date;previousDate
+type ScheduleFireValue string
+
+const (
+	// FireTime is the fire time in RFC 3339, UTC: 2026-12-27T02:00:00Z.
+	FireTime ScheduleFireValue = "time"
+	// FireDate is the fire time's date in the Schedule's time zone:
+	// 2026-12-27.
+	FireDate ScheduleFireValue = "date"
+	// FirePreviousDate is the date of the day before FireDate.
+	FirePreviousDate ScheduleFireValue = "previousDate"
+)
 
 // ScheduleRun is the last Run a Schedule started.
 type ScheduleRun struct {

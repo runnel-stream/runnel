@@ -28,8 +28,8 @@ Contents:
 
 A `Schedule` lives in an enrolled namespace (an environment), beside the
 pipeline it runs. `pipelineRef` and `cron` are required; the other values
-below are the defaults, except `params` and `maxRestarts`, which have
-none:
+below are the defaults, except `params`, `fireParams` and `maxRestarts`,
+which have none:
 
 ```yaml
 apiVersion: runnel.stream/v1alpha1
@@ -42,6 +42,7 @@ spec:
   cron: "0 2 * * *"             # minute hour day-of-month month day-of-week
   timeZone: Europe/Berlin       # an IANA name; default UTC
   params: {source: daily}       # passed to every Run
+  fireParams: {day: previousDate}  # params taken from the fire time
   suspend: false                # true: nothing fires
   overlap: Skip                 # Skip: no new Run while the last has not ended; or Allow
   startingDeadline: 10m         # how late a fire may still start a Run
@@ -71,6 +72,7 @@ nightly   etl        0 2 * * *   Europe/Berlin   false     9h     14h    3d
 | `cron` | string | none | required; five fields, at most 128 characters (see [the cron](#the-cron)) |
 | `timeZone` | string | `UTC` | an IANA name, at most 64 characters (see [time zones](#time-zones)) |
 | `params` | JSON object | none | passed to every Run. The console checks them when they are written, as a direct start does (a JSON object within the params limits); the pipeline's params schema checks them when each Run starts. Stored and shown in plain text: in the Bundle (and MCP `get_bundle`), the console's editor, the Schedule object and every Run it starts. Never put a secret here: keep secrets in the console's Secrets and in credentials |
+| `fireParams` | object | none | at most 16 params whose value comes from the fire: a param's name to `time`, `date` or `previousDate` (see [params from the fire time](#params-from-the-fire-time)) |
 | `suspend` | bool | `false` | `true`: nothing fires |
 | `overlap` | `Skip` or `Allow` | `Skip` | `Skip`: a fire is skipped while a Run of this Schedule has not ended (a Run that ended a moment before the fire time may still count as running: that fire is skipped). `Allow`: it starts a Run anyway |
 | `startingDeadline` | Go duration | `10m` | `1m` to `24h`; how late after its fire time a fire may still start a Run |
@@ -78,6 +80,34 @@ nightly   etl        0 2 * * *   Europe/Berlin   false     9h     14h    3d
 
 Durations are Go durations (`90s`, `1h30m`; not `7d`). Every field can be
 changed at any time (see [changing a schedule](#changing-a-schedule)).
+
+### Params from the fire time
+
+A nightly load wants to know which day it loads. `fireParams` names params
+that each Run gets from its fire time, added to `params`:
+
+| Value | The param is | For a fire at 01:30 on 27 December, `timeZone: Europe/Berlin` |
+|---|---|---|
+| `time` | the fire time, RFC 3339, in UTC | `2026-12-27T00:30:00Z` |
+| `date` | the fire's date in the Schedule's time zone | `2026-12-27` |
+| `previousDate` | the date of the day before | `2026-12-26` |
+
+```yaml
+spec:
+  pipelineRef: {name: etl}
+  cron: "30 1 * * *"
+  fireParams: {day: previousDate}
+```
+
+- The time is the one the cron names, not when the Run was made: a fire
+  that starts late, within `startingDeadline`, gets the same values.
+- A param of `fireParams` wins over one of the same name in `params`.
+- The pipeline's params schema must have the param, as for any other: a
+  Run with a param the schema does not know fails at its start.
+- There is still no catch-up: a fire that was skipped is not made up for.
+  Start a Run by hand with the param set to that day.
+- The console's schedule form does not show `fireParams`; it keeps them
+  when it saves. Write them in the Bundle's YAML or with `apply_schedule`.
 The console refuses at the write a cron, time zone or params the operator
 would refuse, with the operator's message.
 

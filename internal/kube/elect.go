@@ -6,11 +6,13 @@ import (
 	"sync"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coordinationv1client "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	"k8s.io/utils/ptr"
 )
 
 // Defaults of ElectOptions: a singleton job that is not in a hurry needs
@@ -33,8 +35,10 @@ type ElectOptions struct {
 // Elect runs fn while this replica holds the Lease o.Name, until ctx
 // ends: it campaigns, runs fn with a context that ends when the Lease is
 // lost, waits for fn to return, and campaigns again. The Lease is given
-// up when ctx ends. cfg should have a rate limiter of its own (see
-// LeaseConfig), so that renewals never wait behind other requests.
+// up when ctx ends: the elector's own release loses to a renewal that
+// was on the wire when ctx ended, so Elect then gives it up itself. cfg
+// should have a rate limiter of its own (see LeaseConfig), so that
+// renewals never wait behind other requests.
 func Elect(ctx context.Context, cfg *rest.Config, o ElectOptions, fn func(ctx context.Context)) error {
 	if o.Duration <= 0 {
 		o.Duration = DefaultElectDuration
@@ -95,5 +99,30 @@ func Elect(ctx context.Context, cfg *rest.Config, o ElectOptions, fn func(ctx co
 		mu.Unlock()
 		running.Wait()
 	}
+	giveUp(c, o)
 	return nil
+}
+
+// giveUpWithin bounds giveUp: the replica is on its way out.
+const giveUpWithin = 5 * time.Second
+
+// giveUp empties the Lease's holder when it is still this replica, the
+// way the elector releases it. It is best effort: a Lease left held
+// only makes the next replica wait out its duration.
+func giveUp(c coordinationv1client.CoordinationV1Interface, o ElectOptions) {
+	ctx, cancel := context.WithTimeout(context.Background(), giveUpWithin)
+	defer cancel()
+	leases := c.Leases(o.Namespace)
+	for ctx.Err() == nil {
+		l, err := leases.Get(ctx, o.Name, metav1.GetOptions{})
+		if err != nil || l.Spec.HolderIdentity == nil || *l.Spec.HolderIdentity != o.Identity {
+			return
+		}
+		l.Spec.HolderIdentity = ptr.To("")
+		l.Spec.LeaseDurationSeconds = ptr.To(int32(1))
+		l.Spec.RenewTime = ptr.To(metav1.NowMicro())
+		if _, err := leases.Update(ctx, l, metav1.UpdateOptions{}); !apierrors.IsConflict(err) {
+			return
+		}
+	}
 }

@@ -3992,6 +3992,23 @@ spec:
                 maxLength: 128
                 minLength: 1
                 type: string
+              fireParams:
+                additionalProperties:
+                  description: ScheduleFireValue is what a param of FireParams is
+                    given.
+                  enum:
+                  - time
+                  - date
+                  - previousDate
+                  type: string
+                description: |-
+                  FireParams are params whose value comes from the fire: a param's
+                  name to what it is given, the fire time (time), its date (date) or
+                  the date of the day before (previousDate). They are added to Params
+                  for each Run, and win over a param of the same name there. The time
+                  is the fire time the cron names, not when the Run was made.
+                maxProperties: 16
+                type: object
               maxRestarts:
                 description: |-
                   MaxRestarts is copied to every Run: the restarts allowed per node

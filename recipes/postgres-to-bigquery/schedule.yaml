@@ -5,5 +5,7 @@ spec:
   pipelineRef: {name: postgres-to-bigquery}
   cron: "30 1 * * *"
   timeZone: UTC
+  # Each Run gets the day before its fire as the param day.
+  fireParams: {day: previousDate}
   overlap: Skip
   startingDeadline: 6h

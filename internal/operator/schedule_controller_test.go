@@ -971,3 +971,34 @@ func TestScheduleRecreated(t *testing.T) {
 	require.Zero(t, e.eventCount("Warning RunNameTaken"))
 	require.Equal(t, v1alpha1.RunRunning, e.getRun(old.Name).Status.Phase)
 }
+
+// TestScheduleRunFireParams: a Run gets its Schedule's fireParams for its
+// fire time, dates in the Schedule's time zone, over the params of the
+// same name; a Schedule without them passes its params on as written.
+func TestScheduleRunFireParams(t *testing.T) {
+	t.Parallel()
+	// 23:30 UTC on 30 June is 01:30 on 1 July in Kyiv.
+	fire := time.Date(2026, 6, 30, 23, 30, 0, 0, time.UTC)
+	s := &v1alpha1.Schedule{Spec: v1alpha1.ScheduleSpec{
+		PipelineRef: corev1.LocalObjectReference{Name: "p"},
+		Params:      &apiextensionsv1.JSON{Raw: []byte(`{"table": "orders", "day": "old", "n": 3}`)},
+	}}
+	s.Name = "nightly"
+	require.Equal(t, `{"table": "orders", "day": "old", "n": 3}`, string(scheduleRun(s, fire).Spec.Params.Raw))
+
+	s.Spec.FireParams = map[string]v1alpha1.ScheduleFireValue{
+		"at": v1alpha1.FireTime, "day": v1alpha1.FireDate, "before": v1alpha1.FirePreviousDate,
+	}
+	require.JSONEq(t, `{"table": "orders", "n": 3, "at": "2026-06-30T23:30:00Z", "day": "2026-06-30", "before": "2026-06-29"}`,
+		string(scheduleRun(s, fire).Spec.Params.Raw))
+
+	s.Spec.TimeZone = "Europe/Kyiv"
+	require.JSONEq(t, `{"table": "orders", "n": 3, "at": "2026-06-30T23:30:00Z", "day": "2026-07-01", "before": "2026-06-30"}`,
+		string(scheduleRun(s, fire).Spec.Params.Raw))
+	// The same Run for the same fire, whenever it is made.
+	require.Equal(t, scheduleRun(s, fire).Spec.Params.Raw, scheduleRun(s, fire).Spec.Params.Raw)
+
+	s.Spec.Params = nil
+	s.Spec.FireParams = map[string]v1alpha1.ScheduleFireValue{"day": v1alpha1.FireDate}
+	require.JSONEq(t, `{"day": "2026-07-01"}`, string(scheduleRun(s, fire).Spec.Params.Raw))
+}

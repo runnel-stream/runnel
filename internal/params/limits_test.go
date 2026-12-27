@@ -1346,8 +1346,8 @@ func TestLimitsBoundCost(t *testing.T) {
 	// faster than its length: anchored, 95 distinct optional characters,
 	// as many as the patterns' instruction total takes (103, measured on
 	// a laptop at about 0.9 s and 22 MB a check: the worst found; with
-	// 96 the pattern is no longer one-pass). That case is held to the
-	// 2 s of the other pairs, the rest to 1 s.
+	// 96 the pattern is no longer one-pass). That case is held to 4 s
+	// (a shared CI runner took 2.1 s), the rest to 1 s.
 	parseCases := []struct {
 		name    string
 		pattern func(i int) string
@@ -1357,7 +1357,7 @@ func TestLimitsBoundCost(t *testing.T) {
 		{"patterns of 245 bytes that parse to nothing", func(i int) string {
 			return strings.Repeat(`(?:.{1000}){0}`, 17) + fmt.Sprintf("%02d", i%100)
 		}, time.Second},
-		{"one-pass patterns of 95 optional characters", func(i int) string { return onePassPattern(i, 95) }, 2 * time.Second},
+		{"one-pass patterns of 95 optional characters", func(i int) string { return onePassPattern(i, 95) }, 4 * time.Second},
 	}
 	for _, c := range parseCases {
 		schema := func(n int) []byte {

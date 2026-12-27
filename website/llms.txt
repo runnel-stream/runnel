@@ -15,7 +15,7 @@
 - `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible.
 
 ## Agent-first
-- Every installation serves an MCP endpoint with 44 tools: read short guides on diagnosing runs, create projects and environments, write pipelines, scan a registry and install rills, start and stop runs, wait for them, read logs, samples, traces and output records, and query run history with read-only SQL.
+- Every installation serves an MCP endpoint with 45 tools: read short guides on diagnosing runs, create projects and environments, write pipelines, scan a registry and install rills, start and stop runs, wait for them, read logs, samples, traces and output records, and query run history with read-only SQL.
 - `runnel mcp --local` connects an agent to the local install.
 - An agent cannot create or read secrets or set cloud credentials. A person does that in the console.
 
@@ -24,7 +24,7 @@
 - Nodes get short-lived cloud credentials minted per node. Pipelines hold no keys.
 
 ## Limits, stated plainly
-- 35 rills, not hundreds of connectors. No asset lineage.
+- 36 rills, not hundreds of connectors. No asset lineage.
 - No third-party security audit, no compliance certificates, no hosted version.
 
 ## Pages
@@ -39,3 +39,9 @@
 - [Recipe: s3-csv-to-postgres](/recipes/s3-csv-to-postgres): CSV files under an S3 prefix upserted into PostgreSQL
 - [Recipe: dbt-then-slack](/recipes/dbt-then-slack): a dbt build every morning, its outcome in Slack, an alert when it fails
 - [Recipe: queue-pytorch-inference](/recipes/queue-pytorch-inference): files scored by a PyTorch model, one run per queue item
+- [Compare](/compare): where Runnel is built differently from other pipeline tools, and where they are the better choice
+- [Runnel vs Apache Airflow](/compare/airflow): containers and streams instead of Python DAGs; Airflow has far more integrations, backfills and managed offerings
+- [Runnel vs Dagster](/compare/dagster): Dagster models data assets with lineage in Python; Runnel streams records between plain containers
+- [Runnel vs Argo Workflows](/compare/argo-workflows): both run containers on Kubernetes; Runnel streams between running steps and recovers a step in place
+- [Runnel vs Prefect](/compare/prefect): Prefect orchestrates Python functions; Runnel runs any container and keeps everything in your cluster
+- [Runnel vs Modal](/compare/modal): Modal is hosted compute called from Python; Runnel is installed in your own cloud account

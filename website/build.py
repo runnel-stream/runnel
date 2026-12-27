@@ -28,6 +28,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
       <a href="/recipes">Recipes</a>
+      <a href="/compare">Compare</a>
       <a href="https://github.com/runnel-stream/runnel">GitHub</a>
       <a href="/llms.txt">llms.txt</a>
     </nav>
@@ -100,7 +101,7 @@ LAYOUT_JS = '''(function(){
 HOME = '''<section class="hero"><div class="wrap">
   <p class="kicker">Cloud-agnostic pipeline engine &middot; alpha</p>
   <h1>The pipeline engine your AI agent can operate.<br>On any cloud, or your laptop.</h1>
-  <p class="lead">Runnel runs data and GPU pipelines as plain containers on any Kubernetes: any cloud, your own servers, or your laptop. An agent builds, runs and debugs them through 44 built-in tools. Your data never leaves your cloud account.</p>
+  <p class="lead">Runnel runs data and GPU pipelines as plain containers on any Kubernetes: any cloud, your own servers, or your laptop. An agent builds, runs and debugs them through 45 built-in tools. Your data never leaves your cloud account.</p>
   <div class="row"><a class="btn" href="https://github.com/runnel-stream/runnel">Get it on GitHub</a><a class="btn ghost" href="/agents">See what an agent can do</a></div>
   <pre style="max-width:720px;margin-top:28px;font-size:15px;padding:22px 24px"><code><span class="c"># all you need is Docker</span>
 brew install runnel-stream/tap/runnel
@@ -112,7 +113,7 @@ runnel up</code></pre>
   <p class="kicker">Why it exists</p>
   <h2>Three things other engines do not combine</h2>
   <div class="grid3">
-    <div class="card"><h3>Agent-first</h3><p class="dim">A built-in MCP server. An agent creates projects, writes pipelines, installs nodes, starts runs, reads logs and traces, and queries run history in SQL. No screen needed.</p><p class="fact">44 tools &middot; waits built in &middot; no secrets pass through</p></div>
+    <div class="card"><h3>Agent-first</h3><p class="dim">A built-in MCP server. An agent creates projects, writes pipelines, installs nodes, starts runs, reads logs and traces, and queries run history in SQL. No screen needed.</p><p class="fact">45 tools &middot; waits built in &middot; no secrets pass through</p></div>
     <div class="card"><h3>Your cluster, your bucket</h3><p class="dim">The engine is yours to install. Records flow between your pods and your object storage. Nothing about your data is sent to us, because there is nowhere of ours for it to go.</p><p class="fact">Any Kubernetes &middot; GCS and S3 &middot; no vendor control plane</p></div>
     <div class="card"><h3>Any container, on spot machines</h3><p class="dim">A node is any image that reads stdin and writes stdout. No SDK, no DAG code. Nodes recover when a machine is taken away, so cheap spot capacity is usable.</p><p class="fact">GPU training resumed 31 s after its pod was deleted</p></div>
   </div>
@@ -162,19 +163,20 @@ runnel up</code></pre>
   <div class="tablewrap"><table>
     <thead><tr><th></th><th>Runnel</th><th>Airflow</th><th>Dagster</th><th>Argo Workflows</th><th>Modal</th></tr></thead>
     <tbody>
-      <tr><td>Agent can operate it end to end, built in</td><td class="y us">Yes, 44 tools</td><td class="n">Add-ons</td><td class="n">Add-ons</td><td class="n">No</td><td class="n">Partly</td></tr>
+      <tr><td>Agent can operate it end to end, built in</td><td class="y us">Yes, 45 tools</td><td class="n">Add-ons</td><td class="n">Add-ons</td><td class="n">No</td><td class="n">Partly</td></tr>
       <tr><td>Data stays in your own cloud account</td><td class="y us">Yes</td><td class="y">Self-hosted</td><td class="y">Self-hosted</td><td class="y">Yes</td><td class="n">No, hosted</td></tr>
       <tr><td>Any language, no SDK in your code</td><td class="y us">Yes</td><td class="n">Python</td><td class="n">Python</td><td class="y">Yes</td><td class="n">Python</td></tr>
       <tr><td>Streams records between steps</td><td class="y us">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Files</td><td class="n">No</td></tr>
       <tr><td>Survives losing a spot machine mid-step</td><td class="y us">Yes, tested</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="y">Yes</td></tr>
       <tr><td>Short-lived cloud credentials per node</td><td class="y us">Yes</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="y">Managed</td></tr>
-      <tr><td>Ready-made integrations</td><td class="n us">35</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
+      <tr><td>Ready-made integrations</td><td class="n us">36</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
       <tr><td>Years in production, large community</td><td class="n us">No</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
       <tr><td>Cloud-agnostic</td><td class="y us">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No, hosted</td></tr>
       <tr><td>Try it on a laptop with only Docker</td><td class="y us">Yes, one command</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Needs a cluster</td><td class="n">Hosted</td></tr>
     </tbody>
   </table></div>
   <p class="note" style="margin-top:22px">Other tools change quickly; check their current docs before deciding. If you need hundreds of connectors or asset lineage today, pick one of them.</p>
+  <div class="row"><a class="btn ghost" href="/compare/airflow">vs Airflow</a><a class="btn ghost" href="/compare/dagster">vs Dagster</a><a class="btn ghost" href="/compare/argo-workflows">vs Argo Workflows</a><a class="btn ghost" href="/compare/prefect">vs Prefect</a><a class="btn ghost" href="/compare/modal">vs Modal</a></div>
 </div></section>
 
 <section class="tight"><div class="wrap">
@@ -426,6 +428,30 @@ RECIPES_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Reci
     '<section class="tight"><div class="wrap"><h2>They are in the source</h2><p class="lead">Each recipe is a folder of the repository. A test checks every one against the config schemas of the rills it names.</p>'
     '<div class="row"><a class="btn" href="' + REPO.rstrip("/") + '">Recipes on GitHub</a><a class="btn ghost" href="/rills">All rills</a></div></div></section>')
 
+COMPARE_ORDER = ["airflow", "dagster", "argo-workflows", "prefect", "modal"]
+
+def compares():
+    out = []
+    for name in COMPARE_ORDER:
+        lines = open("compare/" + name + ".md").read().split("\n")
+        out.append({"name": name, "title": lines[0][2:], "summary": lines[1], "other": lines[0][2:].split(" vs ", 1)[1], "body": "\n".join(lines[2:])})
+    return out
+
+COMPARES = compares()
+
+def compare_page(c):
+    others = "".join('<a class="btn ghost" href="/compare/' + o["name"] + '">vs ' + esc(o["other"]) + '</a>' for o in COMPARES if o is not c)
+    return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/compare">Compare</a></p><h1>' + esc(c["title"]) + '</h1>'
+            '<p class="lead">' + inline(c["summary"]) + '</p></div></section>'
+            '<section class="tight"><div class="wrap"><div class="md" style="max-width:860px">' + md(c["body"]) + '</div></div></section>'
+            '<section class="tight"><div class="wrap"><h2>Other comparisons</h2><div class="row">' + others + '</div></div></section>')
+
+COMPARE_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Compare</p><h1>Runnel next to the tools you know</h1>'
+    '<p class="lead">Runnel is young and small. Each page says where it is built differently, and where the other tool is the better choice.</p></div></section>'
+    '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
+    "".join('<a class="card" href="/compare/' + c["name"] + '"><h3>' + esc(c["title"]) + '</h3><p>' + inline(c["summary"]) + '</p></a>' for c in COMPARES) +
+    '</div></div></section>')
+
 import json as _json
 
 CATS = [("source", "Sources", "Start a stream."), ("transform", "Transforms", "Read records, write records."), ("sink", "Sinks", "End a stream.")]
@@ -486,13 +512,15 @@ def page(path, html, title, desc, js=""):
 bundle = {
   "layouts": {"main": {"html": LAYOUT_HTML, "css": LAYOUT_CSS, "js": LAYOUT_JS}},
   "pages": [
-    page("/", fill(HOME), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 44 built-in MCP tools. Your data stays in your cloud account."),
+    page("/", fill(HOME), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account."),
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
     page("/rills", fill(RILLS), "%d pipeline nodes: SQL, Kafka, BigQuery, S3, dbt | Runnel rills" % len(RILL_LIST), "The catalogue of ready-made Runnel pipeline nodes: PostgreSQL and MySQL, BigQuery, Kafka, MongoDB, Redis, Elasticsearch, S3 and GCS, dbt, HTTP, Python, JavaScript, PyTorch, Slack, email and SFTP."),
     page("/recipes", RECIPES_INDEX, "Pipeline recipes: Postgres, BigQuery, Kafka, dbt | Runnel", "Ready-made Runnel pipelines for common data jobs: an HTTP API or CSV files into PostgreSQL, PostgreSQL into BigQuery, Kafka into Elasticsearch, dbt with Slack alerts, and PyTorch batch inference from a queue."),
   ] + [page("/recipes/" + r["name"], recipe_page(r), r["title"] + " pipeline | Runnel recipes", r["summary"]) for r in RECIPES]
-    + [page("/rills/" + d["name"], rill_page(d), *rill_seo(d)) for d in RILL_LIST],
+    + [page("/rills/" + d["name"], rill_page(d), *rill_seo(d)) for d in RILL_LIST]
+    + [page("/compare", COMPARE_INDEX, "Runnel vs Airflow, Dagster, Argo Workflows, Prefect, Modal", "Where Runnel is built differently from Airflow, Dagster, Argo Workflows, Prefect and Modal, and where each of them is the better choice.")]
+    + [page("/compare/" + c["name"], compare_page(c), c["title"] + ": when to pick which", c["summary"]) for c in COMPARES],
   "publish": True,
   "note": "First build of the Runnel marketing site",
 }

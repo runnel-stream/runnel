@@ -326,6 +326,7 @@ Transforms and connectors:
 | `shell` | transform | a bash or sh script on the input, with curl, jq, awk, git and more; can use the node's credentials |
 | `pytorch` | transform | a PyTorch program on a GPU or CPU, its checkpoints kept in GCS or S3 (see [PyTorch](#pytorch)) |
 | `json-map` | transform | output rows built from fields picked by dot paths |
+| `json-split` | transform | one row for each element of an array inside each JSON value |
 | `csv-json` | transform | CSV records to JSON rows |
 | `json-csv` | transform | JSON rows to CSV records with a header line |
 | `decompress` | transform | gzip, zlib or the first file of a zip |

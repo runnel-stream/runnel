@@ -151,5 +151,19 @@ func TestCoordinatorCannotTouchOtherLeases(t *testing.T) {
 	stopElect()
 	require.NoError(t, <-elected)
 	require.Empty(t, ptr.Deref(get(names.HistoryCompactorLease).Spec.HolderIdentity, ""), "given up")
+
+	// A renewal that lands after the elector's release leaves the Lease
+	// held: Elect then gives it up itself, under the same policy.
+	held := get(names.HistoryCompactorLease)
+	held.Spec.HolderIdentity = ptr.To(pod)
+	require.NoError(t, coordinator.Update(ctx, held))
+	require.NoError(t, kube.GiveUp(cfg, kube.ElectOptions{Namespace: names.SystemNamespace, Name: names.HistoryCompactorLease, Identity: pod}))
+	require.Empty(t, ptr.Deref(get(names.HistoryCompactorLease).Spec.HolderIdentity, ""), "given up after a late renewal")
+	// Another holder's Lease is left alone.
+	held = get(names.HistoryCompactorLease)
+	held.Spec.HolderIdentity = ptr.To("someone-else")
+	require.NoError(t, admin.Update(ctx, held))
+	require.NoError(t, kube.GiveUp(cfg, kube.ElectOptions{Namespace: names.SystemNamespace, Name: names.HistoryCompactorLease, Identity: pod}))
+	require.Equal(t, "someone-else", ptr.Deref(get(names.HistoryCompactorLease).Spec.HolderIdentity, ""))
 	require.True(t, refused(coordinator.Delete(ctx, get(names.HistoryCompactorLease))), "delete of the compactor's Lease")
 }

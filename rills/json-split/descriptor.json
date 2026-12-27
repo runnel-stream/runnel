@@ -1,0 +1,50 @@
+{
+  "name": "json-split",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "JSON split",
+  "description": "Writes one row for each element of an array inside each JSON value it reads.",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# json-split\n\nReads JSON values and writes one row for each element of an array inside\nthem. It is what turns one answer of an API into rows.\n\n```json\n{\"path\": \"items\"}\n```\n\nturns `{\"items\":[{\"id\":1},{\"id\":2}],\"next\":null}` into `{\"id\":1}` and\n`{\"id\":2}`.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `path` | string | dot path to the array (`data.rows`, `pages.0`); absent: the value itself is the array |\n| `with` | object | fields added to every element: output field to the dot path of its value in the value the element came out of |\n| `missing` | `fail` or `skip` | a value where the path leads nowhere or to `null`: fail the node (default), or give no rows |\n\n```yaml\n- id: lines\n  rill: json-split@0.1.0\n  config:\n    path: lines\n    with: {order_id: id, city: customer.city}\n```\n\nturns `{\"id\":7,\"customer\":{\"city\":\"Kyiv\"},\"lines\":[{\"sku\":\"a\"},{\"sku\":\"b\"}]}`\ninto `{\"sku\":\"a\",\"order_id\":7,\"city\":\"Kyiv\"}` and\n`{\"sku\":\"b\",\"order_id\":7,\"city\":\"Kyiv\"}`.\n\n- The input is a sequence of JSON values. A value may be on one line or\n  written over many, as an API sends it: both are read.\n- Elements are written as they were: objects whole with their fields in\n  order, numbers exactly as written. An element need not be an object,\n  unless `with` is given.\n- A `with` path that leads nowhere gives `null`. An element that has a\n  field of that name already fails the node: give `with` another name.\n- A value that is not JSON, or whose `path` is not an array, fails the\n  node (exit 1) with the value's number, counted from 1. Rows of the\n  values before it were written.\n- One value is held in memory whole. For an answer of gigabytes use a\n  program of your own that reads it as a stream.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "title": "Path",
+        "description": "Dot path to the array (data.rows, pages.0). Empty: the value itself is the array.",
+        "type": "string",
+        "minLength": 1
+      },
+      "with": {
+        "title": "With",
+        "description": "Fields added to every element: output field to the dot path of its value in the value the element came out of; a path that leads nowhere gives null.",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "missing": {
+        "title": "Missing",
+        "description": "A value where the path leads nowhere or to null: fail the node, or give no rows.",
+        "type": "string",
+        "enum": [
+          "fail",
+          "skip"
+        ],
+        "default": "fail",
+        "x-enumTitles": [
+          "Fail the node",
+          "Give no rows"
+        ]
+      }
+    }
+  }
+}

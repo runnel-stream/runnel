@@ -24,6 +24,7 @@ Transforms and connectors:
 | `shell` | transform | a bash or sh script on stdin/stdout, with curl, jq, awk, git and more |
 | `pytorch` | transform | a PyTorch program on a GPU or CPU, its checkpoints mirrored to GCS or S3 |
 | `json-map` | transform | output fields picked from the row by dot paths |
+| `json-split` | transform | one row for each element of an array in each JSON value |
 | `csv-json` | transform | CSV records to JSON rows |
 | `json-csv` | transform | JSON rows to CSV with a header |
 | `decompress` | transform | gzip, zlib or a zip's first file, detected |

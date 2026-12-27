@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -591,11 +592,56 @@ func scheduleRun(s *v1alpha1.Schedule, t time.Time) *v1alpha1.Run {
 	if s.Spec.Params != nil && len(s.Spec.Params.Raw) > 0 {
 		run.Spec.Params = &apiextensionsv1.JSON{Raw: append([]byte(nil), s.Spec.Params.Raw...)}
 	}
+	if raw, ok := withFireParams(s, t); ok {
+		run.Spec.Params = &apiextensionsv1.JSON{Raw: raw}
+	}
 	if s.Spec.MaxRestarts != nil {
 		v := *s.Spec.MaxRestarts
 		run.Spec.MaxRestarts = &v
 	}
 	return run
+}
+
+// withFireParams is s's params with its fireParams set for fire time t; ok
+// is false when s has none. Dates are read in s's time zone, UTC when it
+// has none or one that cannot be loaded (such a Schedule does not fire).
+func withFireParams(s *v1alpha1.Schedule, t time.Time) (raw []byte, ok bool) {
+	if len(s.Spec.FireParams) == 0 {
+		return nil, false
+	}
+	loc := time.UTC
+	if tz := s.Spec.TimeZone; tz != "" {
+		if l, err := time.LoadLocation(tz); err == nil {
+			loc = l
+		}
+	}
+	all := map[string]json.RawMessage{}
+	if s.Spec.Params != nil && len(s.Spec.Params.Raw) > 0 {
+		// The CRD admits an object only; anything else gives the fire's
+		// params alone, and the Run's own check says what is missing.
+		_ = json.Unmarshal(s.Spec.Params.Raw, &all)
+	}
+	local := t.In(loc)
+	for name, what := range s.Spec.FireParams {
+		var v string
+		switch what {
+		case v1alpha1.FireTime:
+			v = t.UTC().Format(time.RFC3339)
+		case v1alpha1.FireDate:
+			v = local.Format(time.DateOnly)
+		case v1alpha1.FirePreviousDate:
+			v = local.AddDate(0, 0, -1).Format(time.DateOnly)
+		default:
+			continue
+		}
+		b, _ := json.Marshal(v)
+		all[name] = b
+	}
+	raw, err := json.Marshal(all)
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
 }
 
 // anchorOf is a's value for internal/schedule; nil for none.

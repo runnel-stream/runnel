@@ -19,7 +19,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags=-s -o /out/ \
     ./rills/router ./rills/devnull ./rills/random ./rills/inline ./rills/mock \
-    ./rills/js ./rills/json-map ./rills/csv-json ./rills/json-csv ./rills/decompress \
+    ./rills/js ./rills/json-map ./rills/json-split ./rills/csv-json ./rills/json-csv ./rills/decompress \
     ./rills/http ./rills/gcs-read ./rills/gcs-list ./rills/gcs-write ./rills/queue-push \
     ./rills/zip-list ./rills/zip-read ./rills/s3-read ./rills/s3-list ./rills/s3-write \
     ./rills/sql ./rills/shell ./rills/slack ./rills/sftp ./rills/pytorch ./rills/dbt \
@@ -61,6 +61,11 @@ FROM gcr.io/distroless/static:nonroot AS json-map
 COPY --from=build /out/json-map /usr/local/bin/json-map
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/json-map"]
+
+FROM gcr.io/distroless/static:nonroot AS json-split
+COPY --from=build /out/json-split /usr/local/bin/json-split
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/json-split"]
 
 FROM gcr.io/distroless/static:nonroot AS csv-json
 COPY --from=build /out/csv-json /usr/local/bin/csv-json

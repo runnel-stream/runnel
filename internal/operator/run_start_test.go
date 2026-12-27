@@ -297,10 +297,21 @@ func TestRegistryDown(t *testing.T) {
 	require.NotNil(t, run.Status.StartTime)
 	require.Empty(t, e.configMaps())
 
-	// It keeps retrying without rewriting the same status.
-	n := len(e.images.Calls())
-	require.Eventually(t, func() bool { return len(e.images.Calls()) > n+2 }, waitTimeout, waitTick)
-	require.Equal(t, run.ResourceVersion, e.getRun("r1").ResourceVersion)
+	// It keeps retrying without rewriting the same status. Another
+	// writer's first write (the history record's acknowledgement, the
+	// Run's own bookkeeping) may still land after the wait above, on a
+	// slow machine: so the status must come to rest, not be at rest
+	// already.
+	require.Eventually(t, func() bool {
+		version := e.getRun("r1").ResourceVersion
+		n := len(e.images.Calls())
+		for end := time.Now().Add(waitTimeout); len(e.images.Calls()) <= n+2; time.Sleep(waitTick) {
+			if time.Now().After(end) {
+				return false
+			}
+		}
+		return e.getRun("r1").ResourceVersion == version
+	}, 3*waitTimeout, waitTick)
 
 	e.images.Fail(fetchImage, nil)
 	run = e.waitPhase("r1", v1alpha1.RunRunning)

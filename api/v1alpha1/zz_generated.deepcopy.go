@@ -2130,6 +2130,13 @@ func (in *ScheduleSpec) DeepCopyInto(out *ScheduleSpec) {
 		*out = new(apiextensionsv1.JSON)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.FireParams != nil {
+		in, out := &in.FireParams, &out.FireParams
+		*out = make(map[string]ScheduleFireValue, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.StartingDeadline != nil {
 		in, out := &in.StartingDeadline, &out.StartingDeadline
 		*out = new(v1.Duration)
