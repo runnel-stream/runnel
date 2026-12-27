@@ -1127,6 +1127,10 @@ func TestOperatorWritesOnlyPullSecretCopies(t *testing.T) {
 	operatorUser := "system:serviceaccount:" + names.SystemNamespace + ":" + operatorName
 	cfg, admin := envtest.StartAs(t, operatorUser, "system:serviceaccounts", "system:serviceaccounts:"+names.SystemNamespace)
 	ctx := t.Context()
+	// The environment's namespace comes first: once the console's
+	// namespace guard is in force, only the console makes one.
+	const env = "cinelabs-dev"
+	require.NoError(t, admin.Create(ctx, ns(env, envLabels("cinelabs", "dev"))))
 	for _, o := range render(t, "base") {
 		if slices.Contains(installedKinds, o.GetKind()) {
 			require.NoError(t, admin.Create(ctx, o), "%s %s", o.GetKind(), o.GetName())
@@ -1135,8 +1139,6 @@ func TestOperatorWritesOnlyPullSecretCopies(t *testing.T) {
 	operator, err := client.New(cfg, client.Options{Scheme: envtest.Scheme})
 	require.NoError(t, err)
 
-	const env = "cinelabs-dev"
-	require.NoError(t, admin.Create(ctx, ns(env, envLabels("cinelabs", "dev"))))
 	for _, role := range []string{names.PullSecretReaderRole, names.PullSecretWriterRole} {
 		require.NoError(t, admin.Create(ctx, roleBinding(env, names.ConsoleBinding(role), role, subjectOf(role, env))))
 	}
