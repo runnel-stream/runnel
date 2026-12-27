@@ -287,6 +287,15 @@ func TestTrimDecidesFromTheStore(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	// The owner whose pass met the other's marker write decides nothing
+	// in that pass: its next pass takes the point.
+	for _, e := range []*testEnv{a, b} {
+		r := e.srv.lookupRun(testNS, testRun)
+		e.eventually(func() bool {
+			r.janitor.trimPass()
+			return r.stream("src", "output").log.TrimPoint() == 3*1024
+		}, "the trim point reached both owners")
+	}
 	require.NoError(t, a.srv.deleter.flush(context.Background()))
 	require.NoError(t, b.srv.deleter.flush(context.Background()))
 	require.Equal(t, uint64(3*1024), a.view("src", "output").Start)

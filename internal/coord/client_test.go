@@ -18,8 +18,10 @@ import (
 	"runnel.stream/runnel/internal/wire"
 )
 
-// waitFor bounds every wait in this package's tests.
-const waitFor = 5 * time.Second
+// waitFor bounds every wait in this package's tests. A shared CI runner
+// that runs other packages beside this one has left a wait unanswered for
+// 5 s.
+const waitFor = 20 * time.Second
 
 const (
 	testNS  = "ns"
