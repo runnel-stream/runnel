@@ -1,7 +1,7 @@
 # HTTP API to PostgreSQL
 Fetches a JSON list from an HTTP API every hour and upserts its items into a PostgreSQL table.
 
-`start` → `fetch` (http) → `split` (js) → `pick` (json-map) → `write` (sql).
+`start` → `fetch` (http) → `split` (json-split) → `pick` (json-map) → `write` (sql).
 
 ## Objects
 
@@ -20,8 +20,8 @@ Fetches a JSON list from an HTTP API every hour and upserts its items into a Pos
 
 - `fetch`: `url`, `params`, and `auth` (`bearer`, `header` or `basic`; take
   `auth` and the node's `credentials` out for an open API).
-- `split`: the field that holds the list. The whole answer must be JSON on
-  one line, as most APIs send it.
+- `split`: `path`, the field that holds the list; leave it out when the
+  answer is the list itself.
 - `pick`: the table's columns, each with the dot path of its value in an
   item.
 - `write`: `host`, `database`, `user`, `table`, `keyColumns`. The table

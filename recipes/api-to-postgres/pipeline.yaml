@@ -18,14 +18,10 @@ spec:
         headers: {Accept: application/json}
         auth: {credential: orders-api, type: bearer}
     # The API answers {"items": [...]}: one row per item. For an answer that
-    # is the list itself, return row.
+    # is the list itself, leave path out.
     - id: split
-      rill: js@0.2.0
-      config:
-        code: |
-          function transform(row) {
-            return row.items;
-          }
+      rill: json-split@0.1.0
+      config: {path: items}
     - id: pick
       rill: json-map@0.1.1
       config:
