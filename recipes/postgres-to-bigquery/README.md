@@ -40,3 +40,9 @@ Loads yesterday's rows of a PostgreSQL table into a BigQuery table every night.
   the day.
 - A day without a Run is not made up for: start a Run with the query's
   dates changed.
+
+## Tested
+
+**Not run end to end yet.** A test checks the Pipeline against the config
+schemas of its rills, which finds a wrong field or value, not a wrong type
+in the load. The `sql` and `bigquery` rills are each tested on their own.

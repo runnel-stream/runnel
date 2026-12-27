@@ -52,6 +52,8 @@ func TestReadmes(t *testing.T) {
 		require.Regexp(t, `^[A-Z].*[^.]\.$`, lines[1], r.Name)
 		require.NotContains(t, lines[1], ". ", "%s: the summary is one sentence", r.Name)
 		require.Equal(t, lines[1], r.Summary)
+		// Whoever starts from a recipe is told how far it was tried.
+		require.Contains(t, r.Readme, "\n## Tested\n", r.Name)
 		for _, o := range r.Objects {
 			require.Contains(t, r.Readme, "`"+o.Name+"`", "%s: the README names its %s", r.Name, o.Kind)
 		}

@@ -39,3 +39,10 @@ Reads the CSV files under an S3 prefix and upserts their records into a PostgreS
 - CSV has no types: every value arrives as text, and the database turns
   it into the column's type. A value that does not fit fails the node.
 - A second Run writes the same rows again, which the upsert makes harmless.
+
+## Tested
+
+Run in part by `TestRecipes` in `test/localup`: `parse` and `write` on a local
+cluster against a real PostgreSQL, twice, with the rows read back. **`read` is
+not run there**: the test has no S3 and gives the files' content in its
+place. Not covered either: TLS to the database.

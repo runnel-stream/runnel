@@ -77,7 +77,7 @@ td.y{color:var(--acc)}td.n{color:var(--dim)}td.us{background:rgba(90,209,192,.05
 ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:9px 0 9px 22px;position:relative;border-bottom:1px solid var(--line)}
 ul.plain li:before{content:"";position:absolute;left:2px;top:19px;width:8px;height:2px;background:var(--acc)}
 ul.plain.no li:before{background:var(--bad)}
-.md h2{font-size:22px;margin:38px 0 12px}.md h2:first-child{margin-top:0}.md ul{padding-left:20px;margin:0 0 14px}.md li{margin:6px 0}.md table{margin:10px 0 18px}.md pre{margin:0 0 16px}.md{max-width:820px}
+.md h2{font-size:22px;margin:38px 0 12px}.md h3{font-size:17px;margin:26px 0 8px}.md ol{padding-left:22px;margin:0 0 14px}.md td code,.md th code{white-space:nowrap}.md h2:first-child{margin-top:0}.md ul{padding-left:20px;margin:0 0 14px}.md li{margin:6px 0}.md table{margin:10px 0 18px}.md pre{margin:0 0 16px}.md{max-width:820px}
 .graphwrap{overflow-x:auto;margin-top:18px;padding-bottom:4px}.graph{display:block;max-width:none}\n.graph .node{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.graph .edge{fill:none;stroke:var(--acc);stroke-width:1.6;opacity:.75}.graph .dot{fill:var(--acc)}\n.graph .id{font:600 14px var(--sans,Inter,system-ui,sans-serif);fill:var(--text)}.graph .rill{font:12px var(--mono);fill:var(--acc2)}.graph .ver{fill:var(--dim)}\na.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--acc)}.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
 .pill{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
 .note{border-left:2px solid var(--acc2);padding:4px 0 4px 16px;color:var(--dim);max-width:720px}
@@ -313,6 +313,9 @@ REPO = "https://github.com/runnel-stream/runnel/tree/main/recipes/"
 def esc(t):
     return _html.escape(t, quote=False).replace("{", "&#123;").replace("}", "&#125;")
 
+def slug(t):
+    return re.sub(r"[^a-z0-9]+", "-", t.lower()).strip("-")
+
 def inline(t):
     out = []
     for i, part in enumerate(re.split(r"`([^`]+)`", t)):
@@ -321,39 +324,67 @@ def inline(t):
         else:
             part = esc(part)
             part = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", part)
+            # The link's address goes into an attribute: no quote or angle
+            # bracket may be in it. The text is escaped already, an & included.
+            part = re.sub(r"\[([^\]]+)\]\((#[a-z0-9-]+|https://[^)\s\"'<>]+)\)",
+                          r'<a href="\2">\1</a>', part)
             out.append(part)
     return "".join(out)
 
+def cells(line):
+    """A table row's cells; a | inside `code` does not split."""
+    out, cur, code = [], "", False
+    for ch in line.strip()[1:]:
+        if ch == "`": code = not code
+        if ch == "|" and not code:
+            out.append(cur.strip()); cur = ""
+        else:
+            cur += ch
+    if cur.strip(): out.append(cur.strip())
+    return out
+
 def md(text):
-    """The subset of markdown the recipes' READMEs use."""
+    """The subset of markdown the recipes' READMEs and the rills' docs use."""
     lines, out, i = text.split("\n"), [], 0
+    block = re.compile(r"(```|#{1,4} |\||- |\d+\. )")
+    def items(pat):
+        nonlocal i
+        got = []
+        while i < len(lines) and (re.match(pat, lines[i]) or (lines[i].startswith("  ") and lines[i].strip() and got)):
+            m = re.match(pat, lines[i])
+            if m: got.append(lines[i][m.end():])
+            else: got[-1] += " " + lines[i].strip()
+            i += 1
+        return "".join("<li>" + inline(x) + "</li>" for x in got)
     while i < len(lines):
         l = lines[i]
         if l.startswith("```"):
             j = i + 1
             while not lines[j].startswith("```"): j += 1
             out.append("<pre><code>" + esc("\n".join(lines[i+1:j])) + "</code></pre>"); i = j + 1
-        elif l.startswith("## "):
-            out.append("<h2>" + inline(l[3:]) + "</h2>"); i += 1
+        elif re.match(r"#{2,4} ", l):
+            n = len(l.split(" ")[0]); t = l[n+1:]
+            out.append('<h%d id="%s">%s</h%d>' % (n, slug(t), inline(t), n)); i += 1
+        elif l.startswith("# "):
+            i += 1  # the page has its own h1
         elif l.startswith("|"):
             rows = []
             while i < len(lines) and lines[i].startswith("|"):
-                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")]); i += 1
+                rows.append(cells(lines[i])); i += 1
             head, body = rows[0], rows[2:]
-            out.append('<div class="tablewrap"><table><thead><tr>' + "".join("<th>" + inline(c) + "</th>" for c in head) + "</tr></thead><tbody>" +
-                       "".join("<tr>" + "".join("<td>" + inline(c) + "</td>" for c in r) + "</tr>" for r in body) + "</tbody></table></div>")
+            width = max(len(r) for r in rows)
+            pad = lambda r: r + [""] * (width - len(r))
+            out.append('<div class="tablewrap"><table><thead><tr>' + "".join("<th>" + inline(c) + "</th>" for c in pad(head)) + "</tr></thead><tbody>" +
+                       "".join("<tr>" + "".join("<td>" + inline(c) + "</td>" for c in pad(r)) + "</tr>" for r in body) + "</tbody></table></div>")
         elif l.startswith("- "):
-            items = []
-            while i < len(lines) and (lines[i].startswith("- ") or (lines[i].startswith("  ") and items)):
-                if lines[i].startswith("- "): items.append(lines[i][2:])
-                else: items[-1] += " " + lines[i].strip()
-                i += 1
-            out.append("<ul>" + "".join("<li>" + inline(x) + "</li>" for x in items) + "</ul>")
+            out.append("<ul>" + items(r"- ") + "</ul>")
+        elif re.match(r"\d+\. ", l):
+            out.append("<ol>" + items(r"\d+\. ") + "</ol>")
         elif not l.strip():
             i += 1
         else:
             para = []
-            while i < len(lines) and lines[i].strip() and not re.match(r"(```|## |\||- )", lines[i]):
+            while i < len(lines) and lines[i].strip() and not block.match(lines[i]):
                 para.append(lines[i].strip()); i += 1
             out.append("<p>" + inline(" ".join(para)) + "</p>")
     return "\n".join(out)
@@ -366,7 +397,9 @@ def recipes():
         title, summary, body = readme.split("\n", 2)
         files = [f for f in ("pipeline.yaml", "queue.yaml", "schedule.yaml", "notifier.yaml") if os.path.exists(d + f)]
         rills = sorted(set(re.findall(r"rill: ([a-z0-9-]+)@", open(d + "pipeline.yaml").read())))
-        out.append({"name": name, "title": title[2:], "summary": summary, "body": body, "rills": rills,
+        tested = body.split("## Tested", 1)[1]
+        state = "schemas checked" if "Not run end to end yet" in tested else "run in part" if "Run in part" in tested else "run end to end"
+        out.append({"name": name, "title": title[2:], "summary": summary, "body": body, "rills": rills, "state": state,
                     "flow": [x for x in re.findall(r"rill: ([a-z0-9-]+)@", open(d + "pipeline.yaml").read()) if x not in ("inline", "devnull")],
                     "graph": graph.svg(yaml.safe_load(open(d + "pipeline.yaml")), "The nodes of the pipeline " + name),
                     "files": [(f, open(d + f).read()) for f in files]})
@@ -378,7 +411,7 @@ def recipe_page(r):
     pills = "".join('<span class="pill">' + esc(x) + "</span>" for x in r["rills"])
     files = "".join("<h3>" + f + "</h3><pre><code>" + esc(t.rstrip("\n")) + "</code></pre>" for f, t in r["files"])
     return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/recipes">Recipes</a></p><h1>' + esc(r["title"]) + '</h1>'
-            '<p class="lead">' + inline(r["summary"]) + '</p><div class="pills">' + pills + '</div>'
+            '<p class="lead">' + inline(r["summary"]) + '</p><div class="pills">' + pills + '<span class="pill"><a href="#tested" style="color:inherit">' + r["state"] + '</a></span></div>'
             '<div class="row"><a class="btn" href="' + REPO + r["name"] + '">Get it on GitHub</a><a class="btn ghost" href="/recipes">All recipes</a></div></div></section>'
             '<section class="tight"><div class="wrap"><h2>The pipeline</h2><div class="graphwrap">' + r["graph"] + '</div></div></section>'
             '<section><div class="wrap"><div class="md">' + md(r["body"]) + '</div></div></section>'
@@ -388,10 +421,64 @@ def recipe_page(r):
 RECIPES_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Recipes</p><h1>Pipelines you can start from</h1>'
     '<p class="lead">Whole pipelines for common jobs, each with the credentials it needs, what to change and where its limits are. Copy one, change the names, apply it.</p></div></section>'
     '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
-    "".join('<a class="card" href="/recipes/' + r["name"] + '"><h3>' + esc(r["title"]) + '</h3><p class="dim">' + inline(r["summary"]) + '</p><p class="fact">' + " &rarr; ".join(r["flow"]) + '</p></a>' for r in RECIPES) +
+    "".join('<a class="card" href="/recipes/' + r["name"] + '"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0">' + esc(r["title"]) + '</h3><span class="pill" style="white-space:nowrap">' + r["state"] + '</span></div><p class="dim">' + inline(r["summary"]) + '</p><p class="fact">' + " &rarr; ".join(r["flow"]) + '</p></a>' for r in RECIPES) +
     '</div></div></section>'
     '<section class="tight"><div class="wrap"><h2>They are in the source</h2><p class="lead">Each recipe is a folder of the repository. A test checks every one against the config schemas of the rills it names.</p>'
     '<div class="row"><a class="btn" href="' + REPO.rstrip("/") + '">Recipes on GitHub</a><a class="btn ghost" href="/rills">All rills</a></div></div></section>')
+
+import json as _json
+
+CATS = [("source", "Sources", "Start a stream."), ("transform", "Transforms", "Read records, write records."), ("sink", "Sinks", "End a stream.")]
+
+def rills():
+    out = []
+    for f in sorted(glob.glob("../rills/*/descriptor.json")):
+        d = _json.load(open(f))
+        kinds = []
+        for n in d.get("needs") or []:
+            if n["kind"] not in kinds: kinds.append(n["kind"])
+        d["kinds"] = kinds
+        d["recipes"] = [r for r in RECIPES if d["name"] in r["rills"]]
+        out.append(d)
+    return out
+
+RILL_LIST = rills()
+KIND = {"gcp": "Google Cloud", "aws": "AWS", "static": "a password or token"}
+
+def rill_card(d):
+    return ('<a class="card" href="/rills/' + d["name"] + '"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px"><h3>' + esc(d["title"]) +
+            '</h3><span class="pill">' + d["category"] + '</span></div><p class="dim">' + esc(d["description"]) + '</p><p class="fact">' + d["name"] + "@" + d["version"] +
+            ("  &middot;  " + " + ".join(d["kinds"]) if d["kinds"] else "") + '</p></a>')
+
+def rill_cards(names=None, category=None):
+    pick = [d for d in RILL_LIST if (category is None or d["category"] == category)]
+    if names: pick = [next(d for d in RILL_LIST if d["name"] == n) for n in names]
+    return "".join(rill_card(d) for d in pick)
+
+def rill_page(d):
+    pills = '<span class="pill">' + d["category"] + '</span><span class="pill">' + d["name"] + "@" + d["version"] + '</span>' + "".join('<span class="pill">needs ' + esc(KIND[k]) + '</span>' for k in d["kinds"])
+    used = ""
+    if d["recipes"]:
+        used = ('<section class="tight"><div class="wrap"><h2>Recipes that use it</h2><div class="grid3">' +
+                "".join('<a class="card" href="/recipes/' + r["name"] + '"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0">' + esc(r["title"]) + '</h3><span class="pill" style="white-space:nowrap">' + r["state"] + '</span></div><p class="dim">' + inline(r["summary"]) + '</p></a>' for r in d["recipes"]) + '</div></div></section>')
+    return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/rills">Rills</a></p><h1>' + esc(d["title"]) + '</h1>'
+            '<p class="lead">' + esc(d["description"]) + '</p><div class="pills">' + pills + '</div>'
+            '<pre style="max-width:720px;margin-top:24px"><code><span class="c"># in a pipeline</span>\n- <span class="k">id</span>: my-node\n  <span class="k">rill</span>: ' + d["name"] + "@" + d["version"] +
+            '\n<span class="c"># the image</span>\nghcr.io/runnel-stream/' + d["name"] + ":" + d["version"] + '</code></pre></div></section>'
+            '<section><div class="wrap"><div class="md">' + md(d.get("docs") or "") + '</div></div></section>' + used +
+            '<section class="tight"><div class="wrap"><div class="row" style="margin-top:0"><a class="btn" href="https://github.com/runnel-stream/runnel/tree/main/rills/' + d["name"] + '">Source on GitHub</a><a class="btn ghost" href="/rills">All rills</a></div></div></section>')
+
+def rill_seo(d):
+    desc = d["description"]
+    return (d["title"] + " pipeline node (" + d["name"] + " rill) | Runnel", desc if len(desc) > 60 else desc + " A ready-made Runnel pipeline node with a typed config.")
+
+def fill(html):
+    html = html.replace('<span data-rill-count>Ready-made</span>', str(len(RILL_LIST)) + ' ready-made')
+    html = html.replace('<div class="grid3" data-rills data-limit="6"></div>', '<div class="grid3">' + rill_cards(names=["sql", "kafka", "bigquery", "python", "pytorch", "s3-read"]) + '</div>')
+    for cat, _, _ in CATS:
+        html = html.replace('<div class="grid3" data-rills data-category="%s"></div>' % cat, '<div class="grid3">' + rill_cards(category=cat) + '</div>')
+    assert "data-rills" not in html
+    return html
 
 def page(path, html, title, desc, js=""):
     return {"path": path, "layout": "main", "html": html, "css": "", "js": js, "seo": {"title": title, "description": desc}}
@@ -399,12 +486,13 @@ def page(path, html, title, desc, js=""):
 bundle = {
   "layouts": {"main": {"html": LAYOUT_HTML, "css": LAYOUT_CSS, "js": LAYOUT_JS}},
   "pages": [
-    page("/", HOME, "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 44 built-in MCP tools. Your data stays in your cloud account.", RILLS_JS),
+    page("/", fill(HOME), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 44 built-in MCP tools. Your data stays in your cloud account."),
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
-    page("/rills", RILLS, "Rills: ready-made pipeline nodes | Runnel", "The catalogue of ready-made Runnel nodes: buckets, SQL, HTTP, Python, JavaScript, PyTorch and more.", RILLS_JS),
-    page("/recipes", RECIPES_INDEX, "Pipeline recipes: Postgres to BigQuery, Kafka to Elasticsearch, dbt and more | Runnel", "Ready-made Runnel pipelines for common data jobs: an HTTP API or CSV files into PostgreSQL, PostgreSQL into BigQuery, Kafka into Elasticsearch, dbt with Slack alerts, and PyTorch batch inference from a queue."),
-  ] + [page("/recipes/" + r["name"], recipe_page(r), r["title"] + " pipeline | Runnel recipes", r["summary"]) for r in RECIPES],
+    page("/rills", fill(RILLS), "%d pipeline nodes: SQL, Kafka, BigQuery, S3, dbt | Runnel rills" % len(RILL_LIST), "The catalogue of ready-made Runnel pipeline nodes: PostgreSQL and MySQL, BigQuery, Kafka, MongoDB, Redis, Elasticsearch, S3 and GCS, dbt, HTTP, Python, JavaScript, PyTorch, Slack, email and SFTP."),
+    page("/recipes", RECIPES_INDEX, "Pipeline recipes: Postgres, BigQuery, Kafka, dbt | Runnel", "Ready-made Runnel pipelines for common data jobs: an HTTP API or CSV files into PostgreSQL, PostgreSQL into BigQuery, Kafka into Elasticsearch, dbt with Slack alerts, and PyTorch batch inference from a queue."),
+  ] + [page("/recipes/" + r["name"], recipe_page(r), r["title"] + " pipeline | Runnel recipes", r["summary"]) for r in RECIPES]
+    + [page("/rills/" + d["name"], rill_page(d), *rill_seo(d)) for d in RILL_LIST],
   "publish": True,
   "note": "First build of the Runnel marketing site",
 }

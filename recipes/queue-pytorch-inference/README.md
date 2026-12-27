@@ -56,3 +56,9 @@ read a GPU Run.
 - The first Run on a machine pulls a large image, which can take minutes.
 - An item's key is its identity: pushing a key again while its item is
   kept queues nothing new.
+
+## Tested
+
+**Not run end to end yet.** A test checks the Pipeline against the config
+schemas of its rills, which finds a wrong field or value. The `pytorch` rill
+was run on a GPU with another program, and the GCS rills on their own.

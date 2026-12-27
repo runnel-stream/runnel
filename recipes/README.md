@@ -25,6 +25,10 @@ then apply the objects in a project's environment: in the console, or
 through an agent, which gets the same recipes from the console's MCP tool
 `get_recipe`.
 
+Each README ends with **Tested**: whether the recipe was run end to end, and
+what that run did not cover. `test/localup` runs the three that need no cloud
+account on a local cluster.
+
 `recipes_test.go` resolves each Pipeline against the descriptors of the
 rills in [`../rills`](../rills) and checks every node's config against its
 rill's schema.

@@ -38,3 +38,10 @@ the rows with `run_samples` on `pick`. Then `apply_schedule`.
   `transform` after a node that writes the page numbers.
 - An item that the API no longer lists stays in the table.
 - A second Run writes the same rows again, which the upsert makes harmless.
+
+## Tested
+
+Run end to end by `TestRecipes` in `test/localup`: on a local cluster, against a
+real PostgreSQL and an HTTP server, twice, with the rows read back. Not
+covered there: the API's login and TLS to the database, which the servers of
+the test do not have.

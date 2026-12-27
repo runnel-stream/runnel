@@ -43,3 +43,10 @@ on `shape` shows documents; the log of `index` counts them. Then
   is.** If `index` fails after that, those messages are not read again:
   move the group back by hand, as the `kafka` rill's docs say.
 - A message whose value is not valid JSON fails `read`.
+
+## Tested
+
+Run end to end by `TestRecipes` in `test/localup`: on a local cluster, against a
+real Kafka and Elasticsearch, with the documents read back and a second Run
+that reads nothing. Not covered there: the logins and TLS, which the servers
+of the test do not have, and the Schedule.

@@ -43,3 +43,9 @@ start pulls a large image, which can take minutes. `run_samples` on
   Notifier fires. The failures are in the log of `models`.
 - A selector that matches nothing succeeds without a row, and nothing is
   posted.
+
+## Tested
+
+**Not run end to end yet.** A test checks the Pipeline against the config
+schemas of its rills, which finds a wrong field or value. The `dbt` and
+`slack` rills are each tested on their own.
