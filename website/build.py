@@ -78,7 +78,7 @@ ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:9px 0 9px 22px;p
 ul.plain li:before{content:"";position:absolute;left:2px;top:19px;width:8px;height:2px;background:var(--acc)}
 ul.plain.no li:before{background:var(--bad)}
 .md h2{font-size:22px;margin:38px 0 12px}.md h2:first-child{margin-top:0}.md ul{padding-left:20px;margin:0 0 14px}.md li{margin:6px 0}.md table{margin:10px 0 18px}.md pre{margin:0 0 16px}.md{max-width:820px}
-a.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--acc)}.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.graphwrap{overflow-x:auto;margin-top:18px;padding-bottom:4px}.graph{display:block;max-width:none}\n.graph .node{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.graph .edge{fill:none;stroke:var(--acc);stroke-width:1.6;opacity:.75}.graph .dot{fill:var(--acc)}\n.graph .id{font:600 14px var(--sans,Inter,system-ui,sans-serif);fill:var(--text)}.graph .rill{font:12px var(--mono);fill:var(--acc2)}.graph .ver{fill:var(--dim)}\na.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--acc)}.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
 .pill{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
 .note{border-left:2px solid var(--acc2);padding:4px 0 4px 16px;color:var(--dim);max-width:720px}
 form.access{display:grid;gap:14px;max-width:520px}form.access label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
@@ -306,7 +306,7 @@ RILLS = '''<section class="hero"><div class="wrap">
   <div class="row"><a class="btn" href="https://github.com/runnel-stream/runnel/blob/main/docs/guide/rills.md">How to write a rill</a></div>
 </div></section>'''
 
-import html as _html, os, re, glob
+import html as _html, os, re, glob, yaml, graph
 
 REPO = "https://github.com/runnel-stream/runnel/tree/main/recipes/"
 
@@ -367,6 +367,8 @@ def recipes():
         files = [f for f in ("pipeline.yaml", "queue.yaml", "schedule.yaml", "notifier.yaml") if os.path.exists(d + f)]
         rills = sorted(set(re.findall(r"rill: ([a-z0-9-]+)@", open(d + "pipeline.yaml").read())))
         out.append({"name": name, "title": title[2:], "summary": summary, "body": body, "rills": rills,
+                    "flow": [x for x in re.findall(r"rill: ([a-z0-9-]+)@", open(d + "pipeline.yaml").read()) if x not in ("inline", "devnull")],
+                    "graph": graph.svg(yaml.safe_load(open(d + "pipeline.yaml")), "The nodes of the pipeline " + name),
                     "files": [(f, open(d + f).read()) for f in files]})
     return out
 
@@ -378,6 +380,7 @@ def recipe_page(r):
     return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/recipes">Recipes</a></p><h1>' + esc(r["title"]) + '</h1>'
             '<p class="lead">' + inline(r["summary"]) + '</p><div class="pills">' + pills + '</div>'
             '<div class="row"><a class="btn" href="' + REPO + r["name"] + '">Get it on GitHub</a><a class="btn ghost" href="/recipes">All recipes</a></div></div></section>'
+            '<section class="tight"><div class="wrap"><h2>The pipeline</h2><div class="graphwrap">' + r["graph"] + '</div></div></section>'
             '<section><div class="wrap"><div class="md">' + md(r["body"]) + '</div></div></section>'
             '<section><div class="wrap"><h2>The objects</h2><p class="dim">Copy them, change the hosts, buckets and names to yours, and apply them. The names here are examples.</p>'
             '<div class="md" style="max-width:none">' + files + '</div></div></section>')
@@ -385,7 +388,7 @@ def recipe_page(r):
 RECIPES_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Recipes</p><h1>Pipelines you can start from</h1>'
     '<p class="lead">Whole pipelines for common jobs, each with the credentials it needs, what to change and where its limits are. Copy one, change the names, apply it.</p></div></section>'
     '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
-    "".join('<a class="card" href="/recipes/' + r["name"] + '"><h3>' + esc(r["title"]) + '</h3><p class="dim">' + inline(r["summary"]) + '</p><p class="fact">' + " &middot; ".join(r["rills"]) + '</p></a>' for r in RECIPES) +
+    "".join('<a class="card" href="/recipes/' + r["name"] + '"><h3>' + esc(r["title"]) + '</h3><p class="dim">' + inline(r["summary"]) + '</p><p class="fact">' + " &rarr; ".join(r["flow"]) + '</p></a>' for r in RECIPES) +
     '</div></div></section>'
     '<section class="tight"><div class="wrap"><h2>They are in the source</h2><p class="lead">Each recipe is a folder of the repository. A test checks every one against the config schemas of the rills it names.</p>'
     '<div class="row"><a class="btn" href="' + REPO.rstrip("/") + '">Recipes on GitHub</a><a class="btn ghost" href="/rills">All rills</a></div></div></section>')
