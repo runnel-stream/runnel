@@ -464,13 +464,18 @@ func slowServer(t *testing.T) (*httptest.Server, *Client) {
 
 // The response body is read up to 4 KiB, never further.
 func TestResponseBodyCapped(t *testing.T) {
+	// The client reads 4 KiB and closes. The handler's writes fail only once
+	// the socket buffers of both ends are full, and on Linux those take
+	// several MiB (a shared CI runner took 4.07), so the body is far larger
+	// than any buffer and the bound is the whole of it.
+	const total = 64 << 20
 	var served atomic.Int64
 	done := make(chan struct{})
 	srv, c := tlsServer(t, anyAddr, func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
 		w.WriteHeader(200)
 		chunk := bytes.Repeat([]byte("a"), 32<<10)
-		for i := 0; i < 256; i++ { // 8 MiB
+		for i := 0; i < total/len(chunk); i++ {
 			n, err := w.Write(chunk)
 			served.Add(int64(n))
 			if err != nil {
@@ -487,7 +492,7 @@ func TestResponseBodyCapped(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("handler still writing")
 	}
-	if n := served.Load(); n >= 4<<20 {
+	if n := served.Load(); n >= total {
 		t.Errorf("served %d bytes: the body was read past the cap", n)
 	}
 }
