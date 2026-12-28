@@ -71,6 +71,11 @@ func run(ctx context.Context, o options, stdin io.Reader, stdout, stderr io.Writ
 
 func work(ctx context.Context, o options, scrub *scrubber, stdin io.Reader, stdout, stderr io.Writer) error {
 	var cfg config
+	// The author of a Pipeline sets the environment: it must not choose the
+	// authorities a login is trusted to.
+	if err := rill.DropAuthorityEnv(); err != nil {
+		return err
+	}
 	if err := rill.ReadConfig(o.configPath, &cfg); err != nil {
 		return err
 	}

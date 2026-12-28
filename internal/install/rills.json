@@ -6,7 +6,7 @@
   "devnull": "0.1.0",
   "duckdb": "0.1.1",
   "elasticsearch": "0.1.0",
-  "email": "0.1.0",
+  "email": "0.1.1",
   "face-landmarks": "0.1.0",
   "gcs-list": "0.1.2",
   "gcs-read": "0.1.2",
@@ -17,7 +17,7 @@
   "json-csv": "0.1.1",
   "json-map": "0.1.1",
   "json-split": "0.1.0",
-  "kafka": "0.1.0",
+  "kafka": "0.1.1",
   "mock": "0.1.1",
   "mongodb": "0.1.0",
   "python": "0.1.2",
@@ -31,8 +31,8 @@
   "s3-write": "0.1.0",
   "sftp": "0.1.0",
   "shell": "0.1.0",
-  "slack": "0.1.0",
-  "sql": "0.1.0",
+  "slack": "0.1.1",
+  "sql": "0.1.1",
   "zip-list": "0.1.0",
   "zip-read": "0.1.0"
 }

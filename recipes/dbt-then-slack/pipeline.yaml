@@ -27,7 +27,7 @@ spec:
         command: build
         select: ["tag:daily"]
     - id: tell
-      rill: slack@0.1.0
+      rill: slack@0.1.1
       credentials: {static: team-slack}
       config:
         credential: team-slack

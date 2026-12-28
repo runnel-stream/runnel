@@ -173,7 +173,7 @@ func (c *config) checkLogin() error {
 			return fmt.Errorf("config: credential is required with sasl %s: the static credential with the keys username and password", c.SASL)
 		}
 		if !c.TLS && !c.AllowPlaintextSASL {
-			return fmt.Errorf("config: sasl %s without tls sends the login over a connection anyone in the network path can read: set tls: true, or allowPlaintextSasl: true if that is meant", c.SASL)
+			return fmt.Errorf("config: sasl %s without tls sends the login over a connection anyone in the network path can read: set tls: true; or, if it is meant, allowPlaintextSasl: true, for which the credential needs the key allowPlaintext with the text true", c.SASL)
 		}
 		return nil
 	}

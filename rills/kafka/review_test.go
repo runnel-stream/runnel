@@ -377,7 +377,7 @@ func TestProduceInvalidText(t *testing.T) {
 
 func TestWrongPasswordIsClear(t *testing.T) {
 	f := newFake(t, 1, kfake.EnableSASL(), kfake.Superuser("PLAIN", "Us3rN4me", "P4ssw0rd"))
-	r := doWith(t, f.config(modeProduce, `,"credential":"box","sasl":"plain","allowPlaintextSasl":true`), creds(t, map[string]string{"username": "Us3rN4me", "password": "Wr0ngWord", "brokers": "*"}), "1\n")
+	r := doWith(t, f.config(modeProduce, `,"credential":"box","sasl":"plain","allowPlaintextSasl":true`), creds(t, map[string]string{"username": "Us3rN4me", "password": "Wr0ngWord", "brokers": "*", "allowPlaintext": "true"}), "1\n")
 	r.fails(t, "the broker closed the connection", "the username or password may be wrong", "tls is on for a port without TLS")
 	if strings.Contains(r.err, "Us3rN4me") || strings.Contains(r.err, "Wr0ngWord") {
 		t.Errorf("the log has the login: %s", r.err)
@@ -388,7 +388,7 @@ func TestPinnedBrokers(t *testing.T) {
 	f := newFake(t, 1, kfake.EnableSASL(), kfake.Superuser("PLAIN", "Us3rN4me", "P4ssw0rd"))
 	addrs := f.c.ListenAddrs()
 	with := func(brokers string) string {
-		return creds(t, map[string]string{"username": "Us3rN4me", "password": "P4ssw0rd", "brokers": brokers})
+		return creds(t, map[string]string{"username": "Us3rN4me", "password": "P4ssw0rd", "brokers": brokers, "allowPlaintext": "true"})
 	}
 	cfg := f.config(modeProduce, `,"credential":"box","sasl":"plain","allowPlaintextSasl":true`)
 	for _, list := range []string{strings.Join(addrs, ","), strings.Join(addrs, "\r\n") + "\n", " other:1 , " + strings.Join(addrs, " ,\n") + ",\n"} {
@@ -416,7 +416,7 @@ func TestPinnedBrokers(t *testing.T) {
 	} {
 		doWith(t, cfg, with(list), "1\n").fails(t, want)
 	}
-	r := doWith(t, cfg, creds(t, map[string]string{"username": "Us3rN4me", "password": "P4ssw0rd"}), "1\n")
+	r := doWith(t, cfg, creds(t, map[string]string{"username": "Us3rN4me", "password": "P4ssw0rd", "allowPlaintext": "true"}), "1\n")
 	r.fails(t, "the credential box has a login but no key brokers", "Add the key to the credential", "or * for any broker")
 	if strings.Contains(r.err, "Us3rN4me") || strings.Contains(r.err, "P4ssw0rd") {
 		t.Errorf("the log has the login: %s", r.err)
@@ -426,4 +426,43 @@ func TestPinnedBrokers(t *testing.T) {
 	}
 	c := config{Credential: "box", Brokers: []string{"Kafka.Example.com:09092"}}
 	must(t, c.checkPins("kafka.example.COM:9092"))
+}
+
+// The config alone cannot have the login sent in plain text: the credential
+// must allow it too.
+func TestPlaintextLoginNeedsTheCredential(t *testing.T) {
+	const user, pass = "Us3rN4me", "P4ssw0rd"
+	for mech, name := range map[string]string{saslPlain: "PLAIN", saslScram256: "SCRAM-SHA-256"} {
+		f := newFake(t, 1, kfake.EnableSASL(), kfake.Superuser(name, user, pass))
+		var asked atomic.Int64
+		f.c.Control(func(kmsg.Request) (kmsg.Response, error, bool) {
+			f.c.KeepControl()
+			asked.Add(1)
+			return nil, nil, false
+		})
+		cfg := f.config(modeProduce, `,"credential":"box","sasl":"`+mech+`","allowPlaintextSasl":true`)
+		with := func(more map[string]string) string {
+			files := map[string]string{"username": user, "password": pass, "brokers": strings.Join(f.c.ListenAddrs(), ",")}
+			for k, v := range more {
+				files[k] = v
+			}
+			return creds(t, files)
+		}
+		for _, more := range []map[string]string{nil, {"allowPlaintext": "yes"}, {"allowPlaintext": "false"}, {"allowPlaintext": ""}} {
+			r := doWith(t, cfg, with(more), "1\n")
+			r.fails(t, "the credential box does not allow that", "nothing was sent to any broker", "the key allowPlaintext with the text true")
+			if strings.Contains(r.err, user) || strings.Contains(r.err, pass) {
+				t.Errorf("%s, %v: the log has the login: %s", mech, more, r.err)
+			}
+			if n := asked.Load(); n != 0 {
+				t.Fatalf("%s, %v: %d requests were sent", mech, more, n)
+			}
+		}
+		for _, v := range []string{"true", "true\n"} {
+			asked.Store(0)
+			if r := doWith(t, cfg, with(map[string]string{"allowPlaintext": v}), "1\n"); r.code != 0 || asked.Load() == 0 {
+				t.Errorf("%s, %q: exit %d, %d requests, %s", mech, v, r.code, asked.Load(), r.err)
+			}
+		}
+	}
 }

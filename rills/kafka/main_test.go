@@ -700,7 +700,7 @@ func TestSASL(t *testing.T) {
 		t.Run(mech, func(t *testing.T) {
 			f := newFake(t, 1, kfake.EnableSASL(), kfake.Superuser(name, user, pass))
 			with := `,"credential":"box","sasl":"` + mech + `"`
-			good := creds(t, map[string]string{"username": user + "\n", "password": pass + "\n", "brokers": strings.Join(f.c.ListenAddrs(), ",")})
+			good := creds(t, map[string]string{"username": user + "\n", "password": pass + "\n", "brokers": strings.Join(f.c.ListenAddrs(), ","), "allowPlaintext": "true"})
 			doWith(t, f.config(modeProduce, with), good, "1\n").fails(t, "without tls", "allowPlaintextSasl")
 			with += `,"allowPlaintextSasl":true`
 			if r := doWith(t, f.config(modeProduce, with), good, "1\n"); r.code != 0 {
@@ -709,7 +709,7 @@ func TestSASL(t *testing.T) {
 			if r := doWith(t, f.config(modeConsume, with+`,"group":"g"`), good, ""); r.code != 0 || len(parse(t, r.out)) != 1 {
 				t.Errorf("exit %d, %s%s", r.code, r.out, r.err)
 			}
-			r := doWith(t, f.config(modeProduce, with), creds(t, map[string]string{"username": user, "password": "Wr0ngWord", "brokers": "*"}), "1\n")
+			r := doWith(t, f.config(modeProduce, with), creds(t, map[string]string{"username": user, "password": "Wr0ngWord", "brokers": "*", "allowPlaintext": "true"}), "1\n")
 			r.fails(t, "connecting to")
 			if strings.Contains(r.err, user) || strings.Contains(r.err, "Wr0ngWord") {
 				t.Errorf("the log has the login: %s", r.err)
@@ -837,5 +837,19 @@ func TestStopWhileConnecting(t *testing.T) {
 	code := start(ctx, t, `{"mode":"produce","brokers":["`+rilltest.Silent(t)+`"],"topic":"events"}`, "", strings.NewReader("1\n"), &out, &errb)
 	if d := time.Since(begin); code != 0 || errb.String() != "" || d > 3*time.Second {
 		t.Errorf("exit %d after %v: %s", code, d, errb.String())
+	}
+}
+
+// The environment, which the author of a Pipeline sets, cannot name an
+// authority to trust. (macOS does not read these variables, so the test looks
+// at them and not at a connection.)
+func TestEnvironmentCannotChooseAuthorities(t *testing.T) {
+	t.Setenv("SSL_CERT_FILE", "/x")
+	t.Setenv("SSL_CERT_DIR", "/x")
+	do(t, `{}`, "")
+	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s is still %q", name, v)
+		}
 	}
 }

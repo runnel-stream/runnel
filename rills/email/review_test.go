@@ -119,7 +119,7 @@ func TestMemoryBounded(t *testing.T) {
 func TestLoginNeedsHosts(t *testing.T) {
 	f := (&fakeSMTP{auth: "PLAIN", user: user, pass: pass}).start(t)
 	c := conf(f, obj{"credential": "mail", "allowPlaintextAuth": true})
-	dir := creds(t, map[string]string{"username": user, "password": pass})
+	dir := creds(t, map[string]string{"username": user, "password": pass, "allowPlaintext": "true"})
 	must(t, os.Remove(filepath.Join(dir, "mail", "hosts")))
 	r := runEmail(t, options{credentialsDir: dir}, c, strings.NewReader("1\n"))
 	wantFail(t, r, "the credential mail has a password and no key hosts", "add the key hosts", "* for any server")
@@ -127,8 +127,9 @@ func TestLoginNeedsHosts(t *testing.T) {
 		t.Errorf("%d connections", f.connections())
 	}
 	for _, hosts := range []string{"*\n", "smtp.example.com, *"} {
-		r = runEmail(t, options{credentialsDir: creds(t, map[string]string{"username": user, "password": pass, "hosts": hosts})}, c, strings.NewReader("1\n"))
-		if r.code != 0 || strings.Count(r.err, "\n") != 1 || !strings.Contains(r.err, "WARNING: the key hosts of the credential mail has *") {
+		r = runEmail(t, options{credentialsDir: creds(t, map[string]string{"username": user, "password": pass, "hosts": hosts, "allowPlaintext": "true"})}, c, strings.NewReader("1\n"))
+		if r.code != 0 || r.err != "email: WARNING: the key hosts of the credential mail has *: whoever edits the Pipeline can have its login sent to any server\n"+
+			"email: sent 1 email, for the one row\n" {
 			t.Errorf("%q: %+v", hosts, r)
 		}
 	}
@@ -142,7 +143,7 @@ func TestLoginAnswerNotLogged(t *testing.T) {
 	blob := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + pass))
 	for _, mech := range []string{"PLAIN", "LOGIN"} {
 		f := (&fakeSMTP{auth: mech, user: user, pass: "other"}).start(t)
-		r := runEmail(t, options{credentialsDir: creds(t, map[string]string{"username": user, "password": pass})},
+		r := runEmail(t, options{credentialsDir: creds(t, map[string]string{"username": user, "password": pass, "allowPlaintext": "true"})},
 			conf(f, obj{"credential": "mail", "allowPlaintextAuth": true}), strings.NewReader("1\n"))
 		wantFail(t, r, "the login (AUTH): the server answered 535 5.7.8; 0 of 1 emails were sent")
 		if strings.Contains(r.err, blob[:8]) || strings.Contains(r.err, "no login for") {
@@ -298,7 +299,7 @@ func TestReconnectSaysWhy(t *testing.T) {
 	} {
 		f.start(t)
 		r := runEmail(t, options{}, conf(f, obj{"timeoutMs": 1000}), strings.NewReader("1\n2\n"))
-		if r.code != 0 || len(f.emails()) != 2 || r.err != fmt.Sprintf("email: the connection cannot be used after 1 emails: %s: connecting again\n", want) {
+		if r.code != 0 || len(f.emails()) != 2 || r.err != fmt.Sprintf("email: the connection cannot be used after 1 emails: %s: connecting again\nemail: sent 2 emails, one for each row\n", want) {
 			t.Errorf("%+v, %d emails", r, len(f.emails()))
 		}
 	}

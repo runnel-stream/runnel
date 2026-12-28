@@ -34,7 +34,7 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		return sec, nil
 	}
 	files := map[string]string{}
-	for _, key := range []string{"username", "password", "ca", "hosts"} {
+	for _, key := range []string{"username", "password", "ca", "hosts", "allowPlaintext"} {
 		b, err := os.ReadFile(filepath.Join(dir, c.Credential, key))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -49,7 +49,7 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		files[key] = string(b)
 	}
 	if len(files) == 0 {
-		return sec, fmt.Errorf("the credential %s has none of the keys username, password, ca and hosts (does the node have the static credential %q?)",
+		return sec, fmt.Errorf("the credential %s has none of the keys username, password, ca, hosts and allowPlaintext (does the node have the static credential %q?)",
 			c.Credential, c.Credential)
 	}
 	_, hasUser := files["username"]
@@ -80,8 +80,15 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		}
 		sec.username, sec.password = files["username"], files["password"]
 		scrub.add(base64.StdEncoding.EncodeToString(plainResponse(sec)))
-		if c.Security == securityNone && !c.AllowPlaintextAuth {
-			return sec, errors.New("config: security none sends the login over a connection anyone in the network path can read: use starttls or tls, or set allowPlaintextAuth: true if that is meant")
+		if c.Security == securityNone {
+			const reads = "security none sends the login over a connection anyone in the network path can read"
+			if !c.AllowPlaintextAuth {
+				return sec, errors.New("config: " + reads + ": use starttls or tls; or, if it is meant, set allowPlaintextAuth: true, for which the credential needs the key allowPlaintext with the text true")
+			}
+			// The operator, who made the credential, must allow it too.
+			if strings.TrimSpace(files["allowPlaintext"]) != "true" {
+				return sec, fmt.Errorf("%s, and the credential %s does not allow that, so nothing was sent: use starttls or tls, or give the credential the key allowPlaintext with the text true", reads, c.Credential)
+			}
 		}
 	}
 	if ca, ok := files["ca"]; ok {

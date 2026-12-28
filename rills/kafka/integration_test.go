@@ -51,7 +51,7 @@ func TestRealKafka(t *testing.T) {
 
 		cfg := fmt.Sprintf(`{"mode":"produce","brokers":[%q],"topic":"none","sasl":"scram-sha-256","allowPlaintextSasl":true,"credential":"box"}`,
 			strings.Split(saslBrokers, ",")[0])
-		r := doWith(t, cfg, creds(t, map[string]string{"username": user, "password": pass + "x", "brokers": saslBrokers}), "")
+		r := doWith(t, cfg, creds(t, map[string]string{"username": user, "password": pass + "x", "brokers": saslBrokers, "allowPlaintext": "true"}), "")
 		r.fails(t, "connecting to")
 		if strings.Contains(r.err, pass) {
 			t.Error("the log has the password")
@@ -65,7 +65,7 @@ func realKafka(t *testing.T, brokers, user, pass string) {
 	dir, with := "", ""
 	opts := []kgo.Opt{kgo.SeedBrokers(seeds...)}
 	if user != "" {
-		dir = creds(t, map[string]string{"username": user, "password": pass, "brokers": brokers})
+		dir = creds(t, map[string]string{"username": user, "password": pass, "brokers": brokers, "allowPlaintext": "true"})
 		with = `,"sasl":"scram-sha-256","allowPlaintextSasl":true,"credential":"box"`
 		opts = append(opts, kgo.SASL(scram.Auth{User: user, Pass: pass}.AsSha256Mechanism()))
 	}

@@ -503,3 +503,17 @@ func filesIn(t *testing.T, dir string) string {
 	}
 	return s
 }
+
+// The environment, which the author of a Pipeline sets, cannot name an
+// authority to trust. (macOS does not read these variables, so the test looks
+// at them and not at a connection.)
+func TestEnvironmentCannotChooseAuthorities(t *testing.T) {
+	t.Setenv("SSL_CERT_FILE", "/x")
+	t.Setenv("SSL_CERT_DIR", "/x")
+	runSlack(t, nil, t.TempDir(), `{}`, "")
+	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s is still %q", name, v)
+		}
+	}
+}

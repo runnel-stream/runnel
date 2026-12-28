@@ -40,7 +40,7 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		return sec, nil
 	}
 	files := map[string]string{}
-	for _, key := range []string{"username", "password", "ca", "clientCert", "clientKey", "brokers"} {
+	for _, key := range []string{"username", "password", "ca", "clientCert", "clientKey", "brokers", "allowPlaintext"} {
 		b, err := os.ReadFile(filepath.Join(dir, c.Credential, key))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -87,6 +87,11 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		}
 		if anyBroker {
 			log("WARNING: the key brokers of the credential %s is *: its login goes to whatever broker the config names", c.Credential)
+		}
+		// The author of the Pipeline asked for it in the config; the
+		// operator, who made the credential, must allow it too.
+		if !c.TLS && strings.TrimSpace(files["allowPlaintext"]) != "true" {
+			return sec, fmt.Errorf("sasl %s without tls sends the login over a connection anyone in the network path can read, and the credential %s does not allow that: nothing was sent to any broker. Set tls: true, or give the credential the key allowPlaintext with the text true", c.SASL, c.Credential)
 		}
 		sec.username, sec.password = files["username"], files["password"]
 	} else if _, ok := files["username"]; ok {

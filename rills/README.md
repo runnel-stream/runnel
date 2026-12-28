@@ -63,8 +63,8 @@ an optional `passphrase`, and optionally `knownHosts`), and `dbt` (key
 repository), which takes the `gcp` credential for BigQuery and `gs://`, and
 the `aws` one for `s3://`, and `kafka` (keys `username` and `password`,
 `brokers`, required with them, the only ones they may be sent to, and `ca`, `clientCert` and
-`clientKey` for TLS), `email` (keys `username` and `password`, `hosts`,
-the only servers they may be sent to, needed with them, and `ca`), `mongodb`
+`clientKey` for TLS, and `allowPlaintext`), `email` (keys `username` and `password`, `hosts`,
+the only servers they may be sent to, needed with them, `ca` and `allowPlaintext`), `mongodb`
 and `redis` (keys `username` and `password`, `ca`, `clientCert` and
 `clientKey`, `hosts`, required with a password or a client key, and
 `allowPlaintext`) and `elasticsearch` (keys `username` and `password`, or

@@ -212,8 +212,11 @@ func TestDispatchRoutesRefuseOthers(t *testing.T) {
 	cfg, c := envtest.Start(t)
 	qc := newQueueCluster(t, cfg, c)
 	store := &countingStore{Store: objstore.NewMem()}
-	// Nothing else calls the store in the background.
-	addr, stderr := qc.start(t, store, "--queue-sweep", "0", "--retention-sweep", "0", "--retention-adopt", "0", "--trim-interval", "0")
+	// Nothing else calls the store in the background: the history
+	// compactor too is off, whose first pass comes whenever it wins its
+	// Lease.
+	addr, stderr := qc.start(t, store, "--queue-sweep", "0", "--retention-sweep", "0", "--retention-adopt", "0", "--trim-interval", "0",
+		"--history-compact-interval", "0")
 	uid := string(qc.queue.UID)
 	operator := saToken(t, c, qc.operator)
 	require.Eventually(t, func() bool {

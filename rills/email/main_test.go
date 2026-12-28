@@ -162,7 +162,7 @@ func TestEach(t *testing.T) {
 	r := runEmail(t, options{workID: "uid_node"}, conf(f, obj{
 		"to": []string{"{{name}} <{{mail}}>"}, "cc": []string{"Boss <boss@example.com>"}, "bcc": []string{"log@example.com", "boss@example.com"},
 		"replyTo": "{{mail}}", "subject": "Order {{n}} – привіт", "text": "t={{t}}", "html": "<p>{{t}}</p>"}), strings.NewReader(in))
-	if r.code != 0 || r.out != in+"\n" || r.err != "" {
+	if r.code != 0 || r.out != in+"\n" || r.err != "email: sent 2 emails, one for each row\n" {
 		t.Fatalf("%+v", r)
 	}
 	got := f.emails()
@@ -481,8 +481,8 @@ func TestSecurity(t *testing.T) {
 		"starttls login":        {&fakeSMTP{cert: cert, auth: "CRAM-MD5 LOGIN"}, obj{"security": "starttls"}, login, nil},
 		"tls":                   {&fakeSMTP{cert: cert, auth: "PLAIN", implicit: true}, obj{"security": "tls"}, login, nil},
 		"tls, no login":         {&fakeSMTP{cert: cert, implicit: true}, obj{"security": "tls"}, map[string]string{"ca": ca}, nil},
-		"plain text, allowed":   {&fakeSMTP{auth: "PLAIN"}, obj{"allowPlaintextAuth": true}, map[string]string{"username": user, "password": pass}, nil},
-		"plain text, login":     {&fakeSMTP{auth: "PLAIN"}, nil, map[string]string{"username": user, "password": pass}, []string{"allowPlaintextAuth"}},
+		"plain text, allowed":   {&fakeSMTP{auth: "PLAIN"}, obj{"allowPlaintextAuth": true}, map[string]string{"username": user, "password": pass, "allowPlaintext": "true"}, nil},
+		"plain text, login":     {&fakeSMTP{auth: "PLAIN"}, nil, map[string]string{"username": user, "password": pass, "allowPlaintext": "true"}, []string{"set allowPlaintextAuth: true"}},
 		"no starttls":           {&fakeSMTP{cert: cert, noStartTLS: true, auth: "PLAIN"}, obj{"security": "starttls"}, login, []string{"does not offer STARTTLS"}},
 		"no starttls, allow":    {&fakeSMTP{auth: "PLAIN"}, obj{"security": "starttls", "allowPlaintextAuth": true}, login, []string{"does not offer STARTTLS"}},
 		"starttls, unknown ca":  {&fakeSMTP{cert: cert, auth: "PLAIN"}, obj{"security": "starttls"}, with("ca", otherCA), []string{"STARTTLS", "not from an authority", "key ca"}},
@@ -518,7 +518,7 @@ func TestSecurity(t *testing.T) {
 				}
 				return
 			}
-			if r.code != 0 || r.err != "" || len(got) != 1 {
+			if r.code != 0 || r.err != "email: sent 1 email, for the one row\n" || len(got) != 1 {
 				t.Fatalf("%+v, %d emails", r, len(got))
 			}
 			if got[0].tls != (f.cert != nil) || (f.auth != "") != (got[0].user == user) {
@@ -550,7 +550,7 @@ func TestHosts(t *testing.T) {
 		"smtp://127.0.0.1":                    "mail/hosts is not a list",
 	} {
 		before := f.connections()
-		dir := creds(t, map[string]string{"username": user, "password": pass, "hosts": hosts})
+		dir := creds(t, map[string]string{"username": user, "password": pass, "hosts": hosts, "allowPlaintext": "true"})
 		r := runEmail(t, options{credentialsDir: dir}, conf(f, obj{"credential": "mail", "allowPlaintextAuth": true}), strings.NewReader("1\n"))
 		if want == "" {
 			if r.code != 0 {
@@ -763,6 +763,82 @@ func TestConfigRefused(t *testing.T) {
 		m, err := newEmails(config{Host: "h", Security: sec, From: "a@b", To: []string{"a@b"}, Subject: "s", Text: "t"})
 		if err != nil || m.cfg.Port != port {
 			t.Errorf("security %q: %v", sec, err)
+		}
+	}
+}
+
+// The config alone cannot have the login sent in plain text: the credential
+// must allow it too.
+func TestPlaintextLoginNeedsTheCredential(t *testing.T) {
+	for name, c := range map[string]struct {
+		keys map[string]string
+		sent bool
+	}{
+		"no key":    {nil, false},
+		"yes":       {map[string]string{"allowPlaintext": "yes"}, false},
+		"false":     {map[string]string{"allowPlaintext": "false"}, false},
+		"empty":     {map[string]string{"allowPlaintext": ""}, false},
+		"true":      {map[string]string{"allowPlaintext": "true"}, true},
+		"true, end": {map[string]string{"allowPlaintext": "true\n"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := (&fakeSMTP{auth: "PLAIN", user: user, pass: pass}).start(t)
+			keys := map[string]string{"username": user, "password": pass}
+			for k, v := range c.keys {
+				keys[k] = v
+			}
+			r := runEmail(t, options{credentialsDir: creds(t, keys)}, conf(f, obj{"credential": "mail", "allowPlaintextAuth": true}), strings.NewReader("1\n"))
+			got := f.emails()
+			if c.sent {
+				if r.code != 0 || len(got) != 1 || got[0].user != user {
+					t.Errorf("%+v, %d emails", r, len(got))
+				}
+				return
+			}
+			wantFail(t, r, "the credential mail does not allow that", "nothing was sent", "the key allowPlaintext with the text true")
+			if r.out != "" || len(got) != 0 || f.connections() != 0 {
+				t.Errorf("output %q, %d emails, %d connections", r.out, len(got), f.connections())
+			}
+		})
+	}
+}
+
+// The log says what was sent, also when that is nothing.
+func TestLogSaysWhatWasSent(t *testing.T) {
+	const none = "email: no rows came in, so no email was sent (sendWhenEmpty is off)\n"
+	for name, c := range map[string]struct {
+		conf   obj
+		in     string
+		want   string
+		emails int
+	}{
+		"each":                 {nil, "1\n2\n3\n", "email: sent 3 emails, one for each row\n", 3},
+		"each, no rows":        {nil, "", "email: no rows came in, so no email was sent\n", 0},
+		"summary":              {obj{"mode": "summary"}, "1\n2\n3\n", "email: sent one email about 3 rows\n", 1},
+		"summary, no rows":     {obj{"mode": "summary"}, "", none, 0},
+		"summary, blank lines": {obj{"mode": "summary"}, "\n \n", none, 0},
+		"summary, when empty":  {obj{"mode": "summary", "sendWhenEmpty": true}, "", "email: sent one email about 0 rows\n", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := (&fakeSMTP{}).start(t)
+			r := runEmail(t, options{}, conf(f, c.conf), strings.NewReader(c.in))
+			if r.code != 0 || r.err != c.want || len(f.emails()) != c.emails {
+				t.Errorf("%+v, %d emails, want %d and the log %q", r, len(f.emails()), c.emails, c.want)
+			}
+		})
+	}
+}
+
+// The environment, which the author of a Pipeline sets, cannot name an
+// authority to trust. (macOS does not read these variables, so the test looks
+// at them and not at a connection.)
+func TestEnvironmentCannotChooseAuthorities(t *testing.T) {
+	t.Setenv("SSL_CERT_FILE", "/x")
+	t.Setenv("SSL_CERT_DIR", "/x")
+	runEmail(t, options{}, `{}`, strings.NewReader(""))
+	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s is still %q", name, v)
 		}
 	}
 }

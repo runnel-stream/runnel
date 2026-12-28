@@ -81,6 +81,11 @@ type job struct {
 
 func work(ctx context.Context, o options, scrub *scrubber, log func(string, ...any), stdin io.Reader, stdout io.Writer) error {
 	var cfg config
+	// The author of a Pipeline sets the environment: it must not choose the
+	// authorities a login is trusted to.
+	if err := rill.DropAuthorityEnv(); err != nil {
+		return err
+	}
 	if err := rill.ReadConfig(o.configPath, &cfg); err != nil {
 		return err
 	}
@@ -204,7 +209,18 @@ func (j *job) each(ctx context.Context) error {
 			return fmt.Errorf("writing the row of line %d: %w; %d of %d emails were sent", r.line, err, i+1, len(rows))
 		}
 	}
-	return ctx.Err()
+	if ctx.Err() != nil {
+		return stopped(len(rows))
+	}
+	switch len(rows) {
+	case 0:
+		j.log("no rows came in, so no email was sent")
+	case 1:
+		j.log("sent 1 email, for the one row")
+	default:
+		j.log("sent %d emails, one for each row", len(rows))
+	}
+	return nil
 }
 
 // unsent is err, an error before any email was sent, saying so.
@@ -270,6 +286,7 @@ func (j *job) report(ctx context.Context) error {
 		return ctx.Err() // stopped: the input may have more rows
 	}
 	if count == 0 && !j.cfg.SendWhenEmpty {
+		j.log("no rows came in, so no email was sent (sendWhenEmpty is off)")
 		return nil
 	}
 	if err := j.w.Flush(); err != nil {
@@ -290,7 +307,11 @@ func (j *job) report(ctx context.Context) error {
 			return err
 		}
 	}
-	return j.send(ctx, e, "summary")
+	if err := j.send(ctx, e, "summary"); err != nil {
+		return err
+	}
+	j.log("sent one email about %d rows", count)
+	return nil
 }
 
 // input is a reader of r that stops waiting when ctx ends. The read goes on
