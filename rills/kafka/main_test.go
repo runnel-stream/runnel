@@ -780,7 +780,7 @@ func TestTLS(t *testing.T) {
 
 	f = serve("127.0.0.1", true)
 	cert, key := a.leaf(t, "127.0.0.1")
-	if r := doWith(t, f.config(modeProduce, with), creds(t, map[string]string{"ca": a.pem, "clientCert": cert, "clientKey": key}), "1\n"); r.code != 0 {
+	if r := doWith(t, f.config(modeProduce, with), creds(t, map[string]string{"ca": a.pem, "clientCert": cert, "clientKey": key, "brokers": strings.Join(f.c.ListenAddrs(), ",")}), "1\n"); r.code != 0 {
 		t.Error(r.err)
 	}
 	doWith(t, f.config(modeProduce, with), ca, "1\n").fails(t, "connecting to")

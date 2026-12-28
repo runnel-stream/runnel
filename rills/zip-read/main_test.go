@@ -192,7 +192,7 @@ func TestDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Name != "zip-read" || d.Version != "0.1.0" || d.Title == "" || d.Description == "" || d.Docs == "" {
+	if d.Name != "zip-read" || d.Version != "0.1.1" || d.Title == "" || d.Description == "" || d.Docs == "" {
 		t.Fatalf("descriptor %+v", d)
 	}
 	if err := params.CheckSchema(d.ConfigSchema); err != nil {

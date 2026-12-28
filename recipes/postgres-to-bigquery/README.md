@@ -14,7 +14,7 @@ Loads one day's rows of a PostgreSQL table into a BigQuery table, every night fo
 
 | Name | Kind | Keys or rights |
 |---|---|---|
-| `shop-db` | static | `password` of a database user that may read the table; `ca` when the server has a private certificate authority |
+| `shop-db` | static | `password` of a database user that may read the table; `hosts`: the database server the login is for, `host:port`; `ca` when the server has a private certificate authority |
 | `warehouse` | gcp | a service account with **BigQuery Job User** on the project and **BigQuery Data Editor** on the dataset |
 
 ## What to change

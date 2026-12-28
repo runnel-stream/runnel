@@ -25,7 +25,7 @@ func descriptor(t *testing.T) *pipeline.Descriptor {
 
 func TestDescriptor(t *testing.T) {
 	d := descriptor(t)
-	if d.Version != "0.1.0" || d.Category != "transform" || !d.Network || d.Input == nil || d.Recovery != "atomic" {
+	if d.Version != "0.1.1" || d.Category != "transform" || !d.Network || d.Input == nil || d.Recovery != "atomic" {
 		t.Errorf("version %q, category %q, network %v, input %v, recovery %q", d.Version, d.Category, d.Network, d.Input, d.Recovery)
 	}
 	if want := []pipeline.Need{{Kind: "static", Name: "SFTP password or private key"}}; !reflect.DeepEqual(d.Needs, want) {
@@ -105,8 +105,8 @@ func TestDocsExamples(t *testing.T) {
 				var cfg config
 				must(t, json.Unmarshal(raw, &cfg))
 				must(t, cfg.check())
-				if len(cfg.pins) != 1 || string(n.Credentials["static"]) != cfg.Credential {
-					t.Errorf("%s: %d host keys, credential %q", p.Name, len(cfg.pins), cfg.Credential)
+				if len(cfg.pins) != 0 || string(n.Credentials["static"]) != cfg.Credential {
+					t.Errorf("%s: %d host keys, which a password's credential refuses, credential %q", p.Name, len(cfg.pins), cfg.Credential)
 				}
 				modes[cfg.Mode] = true
 			}

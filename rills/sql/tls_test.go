@@ -77,11 +77,11 @@ func TestReadCA(t *testing.T) {
 	want.AddCert(a.cert)
 	want.AddCert(b.cert)
 	host := config{Credential: "db", Host: "h"}
-	sec, err := host.readSecrets(creds(t, map[string]string{"db/password": "p", "db/ca": "# a\n" + a.pem + "\n# b\n" + b.pem}))
+	sec, err := host.readSecrets(creds(t, map[string]string{"db/password": "p", "db/ca": "# a\n" + a.pem + "\n# b\n" + b.pem}), t.Logf)
 	if err != nil || !sec.ca.Equal(want) || sec.password != "p" {
 		t.Errorf("two certificates: %v", err)
 	}
-	if sec, err = host.readSecrets(creds(t, map[string]string{"db/password": "p"})); err != nil || sec.ca != nil {
+	if sec, err = host.readSecrets(creds(t, map[string]string{"db/password": "p"}), t.Logf); err != nil || sec.ca != nil {
 		t.Errorf("no ca: %v, %v", sec.ca, err)
 	}
 	for name, bad := range map[string]string{
@@ -94,7 +94,7 @@ func TestReadCA(t *testing.T) {
 		"damaged":   strings.Replace(a.pem, "\nMI", "\n!!", 1) + b.pem,
 	} {
 		for _, cfg := range []config{host, {Credential: "db"}} {
-			_, err := cfg.readSecrets(creds(t, map[string]string{"db/password": "p", "db/dsn": "d", "db/ca": bad}))
+			_, err := cfg.readSecrets(creds(t, map[string]string{"db/password": "p", "db/dsn": "d", "db/ca": bad}), t.Logf)
 			if err == nil || !strings.Contains(err.Error(), "credential file db/ca: the key ca is not") || strings.Contains(err.Error(), "SENTINEL") {
 				t.Errorf("%s: %v", name, err)
 			}
@@ -209,14 +209,18 @@ func TestTLSOfConnectionString(t *testing.T) {
 		{driverMySQL, tlsDisable, "u:p@unix(/run/my.sock)/d", tlsDisable},
 	} {
 		name := fmt.Sprintf("tls %s, %s", tc.tls, tc.dsn)
-		got, err := configured(&config{Driver: tc.driver, Credential: "db", TLS: tc.tls}, secrets{dsn: tc.dsn, ca: pool})
+		ca := pool
+		if tc.want == tlsRequire {
+			ca = nil // the config's require is refused with one
+		}
+		got, err := configured(&config{Driver: tc.driver, Credential: "db", TLS: tc.tls}, secrets{dsn: tc.dsn, ca: ca, allowPlaintext: true})
 		switch tc.want {
 		case tlsDisable, tlsRequire, tlsVerifyFull:
 			if err != nil || len(got) != 1 {
 				t.Errorf("%s: %d hosts, %v", name, len(got), err)
 				continue
 			}
-			checkTLS(t, name, got[0], tc.want, "h", pool)
+			checkTLS(t, name, got[0], tc.want, "h", ca)
 		default:
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: %v, want %q", name, err, tc.want)
@@ -301,7 +305,7 @@ func TestCertificateIsVerified(t *testing.T) {
 			"any name":     {good, "", `,"tls":"require","tlsServerName":"nothing.test"`, ""},
 		} {
 			port, handshakes := tlsServer(t, driver, tc.cert)
-			files := map[string]string{"db/password": "s3cr3t"}
+			files := map[string]string{"db/password": "s3cr3t", "db/hosts": "127.0.0.1, db.test, nothing.test:5432", "db/allowUnverifiedTLS": "true"}
 			if tc.ca != "" {
 				files["db/ca"] = tc.ca
 			}

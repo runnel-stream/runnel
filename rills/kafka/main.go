@@ -28,6 +28,7 @@ type options struct {
 }
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	code := run(ctx, options{configPath: rill.ConfigPath, credentialsDir: credentialsDir, stall: time.Minute},
 		os.Stdin, os.Stdout, os.Stderr)
@@ -102,8 +103,10 @@ func work(ctx context.Context, o options, scrub *scrubber, log func(string, ...a
 		ctx, cancel = context.WithTimeoutCause(ctx, time.Duration(cfg.TimeoutMs)*time.Millisecond, errTimeout)
 		defer cancel()
 	}
+	ctx, refuse := context.WithCancelCause(ctx)
+	defer refuse(nil)
 	r := &runner{cfg: &cfg, log: log, stall: o.stall}
-	if err = r.connect(ctx, sec); err == nil {
+	if err = r.connect(ctx, sec, refuse); err == nil {
 		defer r.close()
 		if cfg.Mode == modeConsume {
 			err = r.consume(ctx, stdout)
@@ -113,6 +116,10 @@ func work(ctx context.Context, o options, scrub *scrubber, log func(string, ...a
 	}
 	if err != nil && errors.Is(context.Cause(ctx), errTimeout) {
 		return fmt.Errorf("the node took more than %d ms (timeoutMs)%s", cfg.TimeoutMs, r.sofar)
+	}
+	var refused *refusedError
+	if err != nil && errors.As(context.Cause(ctx), &refused) {
+		return fmt.Errorf("%w%s", refused, r.sofar)
 	}
 	return err
 }

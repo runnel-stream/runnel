@@ -425,7 +425,8 @@ func TestPinnedBrokers(t *testing.T) {
 		t.Errorf("%d requests were sent", n)
 	}
 	c := config{Credential: "box", Brokers: []string{"Kafka.Example.com:09092"}}
-	must(t, c.checkPins("kafka.example.COM:9092"))
+	_, err := c.checkPins("kafka.example.COM:9092")
+	must(t, err)
 }
 
 // The config alone cannot have the login sent in plain text: the credential

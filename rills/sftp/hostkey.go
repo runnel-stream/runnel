@@ -108,6 +108,7 @@ type hostKeys struct {
 	port     int
 	pins     []pin
 	insecure bool
+	pinTo    string // where the user can put the server's key
 	log      func(format string, args ...any)
 
 	refused error // the reason the server's key was refused
@@ -189,5 +190,5 @@ func (h *hostKeys) verify(key ssh.PublicKey, at, shown string) error {
 	}
 	return errors.New("the server at " + at + " showed an " + shown + ", and " + why + ". No login was tried. " +
 		"Check the fingerprint with whoever runs the server; if it is right, put the line that `" + scan + " " + h.host +
-		"` prints into the config's hostKey (or the credential's key knownHosts)")
+		"` prints into " + h.pinTo)
 }

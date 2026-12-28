@@ -9,7 +9,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: models
-      rill: dbt@0.1.0
+      rill: dbt@0.1.1
       resources:
         requests: {cpu: 500m, memory: 1Gi}
         limits: {memory: 2Gi}
@@ -27,7 +27,7 @@ spec:
         command: build
         select: ["tag:daily"]
     - id: tell
-      rill: slack@0.1.1
+      rill: slack@0.1.2
       credentials: {static: team-slack}
       config:
         credential: team-slack

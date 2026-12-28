@@ -9,7 +9,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: read
-      rill: kafka@0.1.1
+      rill: kafka@0.1.2
       credentials: {static: kafka}
       config:
         mode: consume
@@ -34,7 +34,7 @@ spec:
             return doc;
           }
     - id: index
-      rill: elasticsearch@0.1.0
+      rill: elasticsearch@0.1.1
       credentials: {static: search}
       config:
         mode: bulk

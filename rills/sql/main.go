@@ -49,6 +49,7 @@ type options struct {
 }
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	code := run(ctx, options{configPath: rill.ConfigPath, credentialsDir: CredentialsDir,
 		open: map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL}}, os.Stdin, os.Stdout, os.Stderr)
@@ -72,8 +73,11 @@ func run(ctx context.Context, o options, stdin io.Reader, stdout, stderr io.Writ
 func work(ctx context.Context, o options, scrub *scrubber, stdin io.Reader, stdout, stderr io.Writer) error {
 	var cfg config
 	// The author of a Pipeline sets the environment: it must not choose the
-	// authorities a login is trusted to.
+	// authorities a login is trusted to, nor the server it goes to.
 	if err := rill.DropAuthorityEnv(); err != nil {
+		return err
+	}
+	if err := dropPostgresEnv(); err != nil {
 		return err
 	}
 	if err := rill.ReadConfig(o.configPath, &cfg); err != nil {
@@ -82,7 +86,9 @@ func work(ctx context.Context, o options, scrub *scrubber, stdin io.Reader, stdo
 	if err := cfg.check(); err != nil {
 		return err
 	}
-	sec, err := cfg.readSecrets(o.credentialsDir)
+	sec, err := cfg.readSecrets(o.credentialsDir, func(format string, args ...any) {
+		fmt.Fprintf(stderr, "sql: "+format+"\n", args...)
+	})
 	if err != nil {
 		return err
 	}

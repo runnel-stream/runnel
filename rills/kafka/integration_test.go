@@ -25,7 +25,8 @@ import (
 // them, without TLS and login. RUNNEL_KAFKA_TEST_SASL_BROKERS, optional, are
 // those of a listener without TLS that wants SCRAM-SHA-256, for the user
 // RUNNEL_KAFKA_TEST_USER with the password in the file
-// RUNNEL_KAFKA_TEST_PASSWORD_FILE. It makes topics and groups named
+// RUNNEL_KAFKA_TEST_PASSWORD_FILE; every broker must be named there as that
+// listener advertises it. It makes topics and groups named
 // runnel-kafkatest-…, and deletes them at the end.
 func TestRealKafka(t *testing.T) {
 	brokers, saslBrokers := os.Getenv("RUNNEL_KAFKA_TEST_BROKERS"), os.Getenv("RUNNEL_KAFKA_TEST_SASL_BROKERS")

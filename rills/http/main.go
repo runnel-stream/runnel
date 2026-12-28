@@ -8,11 +8,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -50,6 +53,9 @@ type authConfig struct {
 	Type       string `json:"type"`   // bearer|basic|header
 	Key        string `json:"key"`    // bearer, header: the file; default token
 	Header     string `json:"header"` // header: the header's name
+	// AllowPlaintext is the author's yes to a login over http://; the
+	// credential's key allowPlaintext is the operator's.
+	AllowPlaintext bool `json:"allowPlaintext"`
 }
 
 type config struct {
@@ -70,11 +76,14 @@ type config struct {
 type options struct {
 	configPath     string
 	credentialsDir string
-	retryWait      time.Duration     // the first wait before a retry; doubles
-	transport      http.RoundTripper // nil: http.DefaultTransport
+	retryWait      time.Duration                    // the first wait before a retry; doubles
+	transport      http.RoundTripper                // nil: http.DefaultTransport; with auth, as newClient changes it
+	scrub          *scrubber                        // set by run
+	log            func(format string, args ...any) // set by run; takes the secrets out
 }
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	defer stop()
 	os.Exit(run(ctx, options{configPath: rill.ConfigPath, credentialsDir: CredentialsDir, retryWait: time.Second},
@@ -82,11 +91,15 @@ func main() {
 }
 
 func run(ctx context.Context, o options, stdin io.Reader, stdout, stderr io.Writer) int {
+	o.scrub = &scrubber{}
+	o.log = func(format string, args ...any) {
+		fmt.Fprintf(stderr, "http: %s\n", o.scrub.scrub(fmt.Sprintf(format, args...)))
+	}
 	if err := fetch(ctx, o, stdin, stdout); err != nil {
 		if ctx.Err() != nil {
 			return 0 // stopped
 		}
-		fmt.Fprintf(stderr, "http: %v\n", err)
+		o.log("%v", err)
 		return 1
 	}
 	return 0
@@ -113,6 +126,8 @@ type client struct {
 	retries int
 	http    *http.Client
 	usesRow bool // templates read fields of the row
+	warned  bool // the warning about * in hosts was logged
+	short   bool // the warning about a short secret was logged
 }
 
 func newClient(o options, cfg config) (*client, error) {
@@ -136,7 +151,10 @@ func newClient(o options, cfg config) (*client, error) {
 	if c.url, err = rowtemplate.ParseURL(cfg.URL); err != nil {
 		return nil, fmt.Errorf("config: url: %v", err)
 	}
-	if u, err := url.Parse(cfg.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	// A placeholder in the scheme, host or port does not parse, and the values
+	// after them are escaped: every request goes to the server named here.
+	server, err := url.Parse(cfg.URL)
+	if err != nil || (server.Scheme != "http" && server.Scheme != "https") || server.Host == "" {
 		return nil, errors.New("config: url must be an http or https URL with a host")
 	}
 	if dotSegment(templatePath(cfg.URL)) {
@@ -224,8 +242,85 @@ func newClient(o options, cfg config) (*client, error) {
 		}
 		c.retries = *r
 	}
-	c.http = &http.Client{Timeout: timeout, CheckRedirect: sameHostRedirect, Transport: o.transport}
+	transport := o.transport
+	if a := cfg.Auth; a != nil {
+		pool, err := readCA(o.credentialsDir, a.Credential)
+		if err != nil {
+			return nil, err
+		}
+		if pool != nil {
+			if server.Scheme != "https" {
+				return nil, fmt.Errorf("config: url is http://, and the credential %s has the key ca, which is for https://", a.Credential)
+			}
+		}
+		// Also before each request, see authorize; here so that the node
+		// fails before it reads its input.
+		if _, _, err := c.login(); err != nil {
+			return nil, err
+		}
+		if err := c.checkServer(server); err != nil {
+			return nil, err
+		}
+		if transport == nil {
+			t := http.DefaultTransport.(*http.Transport).Clone()
+			if pool != nil {
+				t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			}
+			if server.Scheme == "http" {
+				// The node's env, which the Pipeline's author writes, would
+				// name a proxy that reads the login. Through one for
+				// https:// goes only TLS with the server itself.
+				t.Proxy = nil
+			}
+			transport = t
+		}
+	}
+	c.http = &http.Client{Timeout: timeout, CheckRedirect: sameHostRedirect, Transport: transport}
 	return c, nil
+}
+
+// readCA reads the credential's key ca: the authorities the server's
+// certificate is checked against, in place of those of the image. It
+// returns nil when the credential has no such key, or is not there at all
+// (the request then fails on the key it does need).
+func readCA(dir, name string) (*x509.CertPool, error) {
+	b, err := os.ReadFile(filepath.Join(dir, name, "ca"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, fmt.Errorf("auth: credential file %s/ca: %v", name, err)
+	}
+	pool, ok := parseCA(b)
+	if !ok {
+		return nil, fmt.Errorf("auth: credential file %s/ca is not one or more certificates in PEM form", name)
+	}
+	return pool, nil
+}
+
+// parseCA is stricter than AppendCertsFromPEM, which skips what it cannot
+// read: a CA left out would show up only as a server that is not trusted.
+func parseCA(b []byte) (*x509.CertPool, bool) {
+	pool := x509.NewCertPool()
+	n, begins := 0, strings.Count(string(b), "-----BEGIN")
+	for {
+		block, rest := pem.Decode(b)
+		if block == nil {
+			break
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if block.Type != "CERTIFICATE" || err != nil {
+			return nil, false
+		}
+		pool.AddCert(cert)
+		n++
+		b = rest
+	}
+	return pool, n > 0 && n == begins
 }
 
 // sameHostRedirect follows redirects on the first request's host only:
@@ -241,6 +336,11 @@ func sameHostRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func fetch(ctx context.Context, o options, stdin io.Reader, stdout io.Writer) error {
+	// Before any connection: the node's environment must not choose the
+	// authorities a login is sent under.
+	if err := rill.DropAuthorityEnv(); err != nil {
+		return err
+	}
 	var cfg config
 	if err := rill.ReadConfig(o.configPath, &cfg); err != nil {
 		return err
@@ -470,7 +570,9 @@ func (c *client) write(w *bufio.Writer, r *request, status int, header http.Head
 		return w.WriteByte('\n')
 	}
 	if status < 200 || status > 299 {
-		snip := body
+		// A server may repeat the login. It is taken out before the cut, so
+		// that the cut leaves no part of it.
+		snip := c.o.scrub.scrub(string(body))
 		if len(snip) > errorSnippet {
 			snip = snip[:errorSnippet]
 		}
@@ -486,63 +588,6 @@ func (c *client) write(w *bufio.Writer, r *request, status int, header http.Head
 		return w.WriteByte('\n')
 	}
 	return nil
-}
-
-// authorize sets the request's auth from the credential files, read for
-// every request since the shim may rewrite them.
-func (c *client) authorize(req *http.Request) error {
-	a := c.cfg.Auth
-	if a == nil {
-		return nil
-	}
-	key := a.Key
-	if key == "" {
-		key = "token"
-	}
-	switch a.Type {
-	case "bearer":
-		tok, err := c.secret(a.Credential, key)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-	case "header":
-		tok, err := c.secret(a.Credential, key)
-		if err != nil {
-			return err
-		}
-		req.Header.Set(a.Header, tok)
-	case "basic":
-		user, err := c.secret(a.Credential, "username")
-		if err != nil {
-			return err
-		}
-		pass, err := c.secret(a.Credential, "password")
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+pass)))
-	}
-	return nil
-}
-
-// secret reads the credential file name/key, without its last line end.
-// Errors name the file, never its content.
-func (c *client) secret(name, key string) (string, error) {
-	p := filepath.Join(c.o.credentialsDir, name, key)
-	b, err := os.ReadFile(p)
-	if err != nil {
-		var pe *os.PathError
-		if errors.As(err, &pe) {
-			err = pe.Err
-		}
-		return "", fmt.Errorf("auth: credential file %s/%s: %v (does the node have the static credential %q?)", name, key, err, name)
-	}
-	s := strings.TrimRight(string(b), "\r\n")
-	if s == "" || strings.ContainsAny(s, "\r\n") {
-		return "", fmt.Errorf("auth: credential file %s/%s is empty or holds more than one line", name, key)
-	}
-	return s, nil
 }
 
 // shown is a URL for messages: scheme, host and path, without the query

@@ -3,9 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +43,22 @@ func creds(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// login is the files of a credential for srv: those in kv (name/key, value,
+// ...), the key hosts with the server, and for one without TLS the key
+// allowPlaintext.
+func login(srv *httptest.Server, kv ...string) map[string]string {
+	files := map[string]string{}
+	for i := 0; i < len(kv); i += 2 {
+		files[kv[i]] = kv[i+1]
+	}
+	name, _, _ := strings.Cut(kv[0], "/")
+	files[name+"/hosts"] = srv.Listener.Addr().String()
+	if srv.TLS == nil {
+		files[name+"/allowPlaintext"] = "true\n"
+	}
+	return files
+}
+
 func runHTTP(t *testing.T, credDir, cfg string, in io.Reader) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
@@ -56,9 +80,9 @@ func TestTransformGETTemplatesAndBearer(t *testing.T) {
 		w.Write([]byte(`{"path":"` + r.URL.EscapedPath() + `","q":"` + r.URL.Query().Get("q") + `","kind":"` + r.URL.Query().Get("kind") + `"}`))
 	}))
 	defer srv.Close()
-	dir := creds(t, map[string]string{"api/token": secret + "\n"})
+	dir := creds(t, login(srv, "api/token", secret+"\n"))
 	cfg := `{"url":"` + srv.URL + `/users/{{user.id}}","params":{"q":"{{name}}","kind":"fixed"},
-		"headers":{"Accept":"application/json"},"auth":{"credential":"api","type":"bearer"}}`
+		"headers":{"Accept":"application/json"},"auth":{"credential":"api","type":"bearer","allowPlaintext":true}}`
 	in := `{"user":{"id":"a/b"},"name":"x y&z"}` + "\n" + `{"user":{"id":7},"name":"n"}` + "\n"
 	code, out, errb := runHTTP(t, dir, cfg, strings.NewReader(in))
 	if code != 0 {
@@ -142,8 +166,8 @@ func TestErrorStatusRetriesThenFails(t *testing.T) {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
-	dir := creds(t, map[string]string{"api/key": secret})
-	cfg := `{"url":"` + srv.URL + `/x?apikey=hidden","retries":2,"auth":{"credential":"api","type":"header","header":"X-Api-Key","key":"key"}}`
+	dir := creds(t, login(srv, "api/key", secret))
+	cfg := `{"url":"` + srv.URL + `/x?apikey=hidden","retries":2,"auth":{"credential":"api","type":"header","header":"X-Api-Key","key":"key","allowPlaintext":true}}`
 	code, _, errb := runHTTP(t, dir, cfg, strings.NewReader("{}\n"))
 	if code != 1 || n.Load() != 3 {
 		t.Fatalf("exit %d, %d requests: %s", code, n.Load(), errb)
@@ -171,8 +195,8 @@ func TestBasicAuth(t *testing.T) {
 		w.Write([]byte(r.Header.Get("Authorization")))
 	}))
 	defer srv.Close()
-	dir := creds(t, map[string]string{"svc/username": "ann\n", "svc/password": "pw"})
-	code, out, errb := runHTTP(t, dir, `{"mode":"source","url":"`+srv.URL+`","auth":{"credential":"svc","type":"basic"}}`, nil)
+	dir := creds(t, login(srv, "svc/username", "ann\n", "svc/password", "pw"))
+	code, out, errb := runHTTP(t, dir, `{"mode":"source","url":"`+srv.URL+`","auth":{"credential":"svc","type":"basic","allowPlaintext":true}}`, nil)
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("ann:pw")) + "\n"
 	if code != 0 || out != want {
 		t.Fatalf("exit %d, stdout %q: %s", code, out, errb)
@@ -233,8 +257,8 @@ func TestRedirectToOtherHostRefused(t *testing.T) {
 	if code != 0 || out != "same host\n" {
 		t.Fatalf("same-host redirect: exit %d, stdout %q: %s", code, out, errb)
 	}
-	dir := creds(t, map[string]string{"api/token": secret})
-	code, _, errb = runHTTP(t, dir, `{"mode":"source","url":"`+srv.URL+`/away","auth":{"credential":"api","type":"header","header":"X-Api-Key"}}`, nil)
+	dir := creds(t, login(srv, "api/token", secret))
+	code, _, errb = runHTTP(t, dir, `{"mode":"source","url":"`+srv.URL+`/away","auth":{"credential":"api","type":"header","header":"X-Api-Key","allowPlaintext":true}}`, nil)
 	if code != 1 || !strings.Contains(errb, "redirect") {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
@@ -382,5 +406,105 @@ func TestPOSTRetriedAfterDialError(t *testing.T) {
 		strings.NewReader("{}\n"), &out, &errb)
 	if code != 1 || dials.Load() != 3 || !strings.Contains(errb.String(), "refused") {
 		t.Fatalf("exit %d, %d dials: %s", code, dials.Load(), errb.String())
+	}
+}
+
+// serverCA is the PEM certificate an httptest TLS server presents.
+func serverCA(srv *httptest.Server) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+}
+
+func TestPrivateAuthorityFromTheCredential(t *testing.T) {
+	var got atomic.Value
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Get("Authorization"))
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+	cfg := `{"mode":"source","url":"` + srv.URL + `/x","retries":0,"auth":{"type":"bearer","credential":"api"}}`
+
+	// With the credential's ca the server is trusted and gets the login.
+	code, out, errb := runHTTP(t, creds(t, login(srv, "api/token", secret, "api/ca", serverCA(srv))), cfg, nil)
+	if code != 0 || !strings.Contains(out, `"ok":true`) || got.Load() != "Bearer "+secret {
+		t.Fatalf("exit %d, out %q, login %v: %s", code, out, got.Load(), errb)
+	}
+
+	// Without it the server's certificate is unknown, and no login reaches it.
+	got.Store("")
+	code, _, errb = runHTTP(t, creds(t, login(srv, "api/token", secret)), cfg, nil)
+	if code != 1 || !strings.Contains(errb, "certificate") || got.Load() != "" || strings.Contains(errb, secret) {
+		t.Fatalf("exit %d, login %v: %s", code, got.Load(), errb)
+	}
+
+	// The authority of another server does not make this one trusted.
+	other := httptest.NewUnstartedServer(nil)
+	other.TLS = &tls.Config{Certificates: []tls.Certificate{otherCert(t)}}
+	other.StartTLS()
+	defer other.Close()
+	code, _, errb = runHTTP(t, creds(t, login(srv, "api/token", secret, "api/ca", serverCA(other))), cfg, nil)
+	if code != 1 || !strings.Contains(errb, "certificate") || got.Load() != "" {
+		t.Fatalf("exit %d, login %v: %s", code, got.Load(), errb)
+	}
+}
+
+// otherCert is a self-signed certificate that is not httptest's.
+func otherCert(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "other"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func TestBadAuthorityKey(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a request reached the server")
+	}))
+	defer srv.Close()
+	auth := `,"retries":0,"auth":{"type":"bearer","credential":"api"}}`
+	for name, tc := range map[string]struct{ url, ca, want string }{
+		"not PEM":       {srv.URL, "hello", "api/ca is not one or more certificates in PEM form"},
+		"PEM and more":  {srv.URL, serverCA(srv) + "-----BEGIN CERTIFICATE-----\nAAAA\n", "api/ca is not one or more certificates in PEM form"},
+		"a private key": {srv.URL, "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", "api/ca is not one or more certificates in PEM form"},
+		"http url":      {"http://" + strings.TrimPrefix(srv.URL, "https://"), serverCA(srv), "the credential api has the key ca, which is for https://"},
+	} {
+		code, _, errb := runHTTP(t, creds(t, login(srv, "api/token", secret, "api/ca", tc.ca)),
+			`{"mode":"source","url":"`+tc.url+`/x"`+auth, nil)
+		if code != 1 || !strings.Contains(errb, tc.want) || strings.Contains(errb, secret) {
+			t.Errorf("%s: exit %d: %s", name, code, errb)
+		}
+	}
+}
+
+func TestEnvironmentCannotChooseAuthorities(t *testing.T) {
+	// The node's environment names the server's own certificate as the
+	// trusted authority: it is not read, so the server stays unknown.
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	f := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(f, []byte(serverCA(srv)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", f)
+	t.Setenv("SSL_CERT_DIR", filepath.Dir(f))
+	code, _, errb := runHTTP(t, creds(t, login(srv, "api/token", secret)),
+		`{"mode":"source","url":"`+srv.URL+`/x","retries":0,"auth":{"type":"bearer","credential":"api"}}`, nil)
+	if code != 1 || hits.Load() != 0 || !strings.Contains(errb, "certificate") {
+		t.Fatalf("exit %d, %d requests: %s", code, hits.Load(), errb)
+	}
+	for _, name := range []string{"SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s is still %q", name, v)
+		}
 	}
 }

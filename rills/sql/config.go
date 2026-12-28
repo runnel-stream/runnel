@@ -312,24 +312,56 @@ type secrets struct {
 	password string
 	dsn      string
 	ca       *x509.CertPool
+	// The operator's yes to a login without TLS, and to one with TLS to a
+	// server that is not checked.
+	allowPlaintext, allowUnverifiedTLS bool
+	// hosts is read for a dsn when the config has a tlsServerName; nil when
+	// the credential has none.
+	hosts *hostList
 }
 
 // readSecrets reads the credential's key password, or dsn when the config
-// names no host. Errors name the file, never its content.
-func (c *config) readSecrets(dir string) (secrets, error) {
+// names no host. The password is for the servers in the key hosts only, and
+// goes over weaker TLS than verify-full only when a key allows it; a dsn names
+// its server itself, and what the config may change is checked where it is
+// parsed.
+// Errors name the file, never its content.
+func (c *config) readSecrets(dir string, log func(string, ...any)) (secrets, error) {
 	ca, err := readCA(dir, c.Credential)
 	if err != nil {
 		return secrets{}, err
 	}
+	sec := secrets{ca: ca}
+	if sec.allowPlaintext, err = readYes(dir, c.Credential, "allowPlaintext"); err != nil {
+		return secrets{}, err
+	}
+	if sec.allowUnverifiedTLS, err = readYes(dir, c.Credential, "allowUnverifiedTLS"); err != nil {
+		return secrets{}, err
+	}
 	if c.Host == "" {
-		s, err := readSecret(dir, c.Credential, "dsn")
-		if err != nil {
+		if sec.dsn, err = readSecret(dir, c.Credential, "dsn"); err != nil {
 			return secrets{}, fmt.Errorf("%w; without host in the config the connection comes from the key dsn", err)
 		}
-		return secrets{dsn: s, ca: ca}, nil
+		if c.TLSServerName != "" {
+			if sec.hosts, err = c.readHosts(dir); err != nil {
+				return secrets{}, err
+			}
+			if sec.hosts != nil && sec.hosts.any {
+				log("WARNING: the key hosts of the credential %s has *: whoever edits the Pipeline can choose the name its server's certificate is checked for", c.Credential)
+			}
+		}
+		return sec, nil
 	}
-	s, err := readSecret(dir, c.Credential, "password")
-	return secrets{password: s, ca: ca}, err
+	if sec.password, err = readSecret(dir, c.Credential, "password"); err != nil {
+		return secrets{}, err
+	}
+	if err := c.checkHosts(dir, log); err != nil {
+		return secrets{}, err
+	}
+	if err := c.checkWeakTLS(sec); err != nil {
+		return secrets{}, err
+	}
+	return sec, nil
 }
 
 // readSecret reads the credential file name/key, without its last line end.

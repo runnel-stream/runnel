@@ -1,6 +1,6 @@
 {
   "name": "zip-list",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "source",
   "title": "Zip list",
   "description": "Writes one JSON row per file of a zip archive on an HTTP server, reading only its index by range requests.",

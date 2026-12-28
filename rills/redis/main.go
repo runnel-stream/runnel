@@ -35,6 +35,7 @@ type options struct {
 }
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	code := run(ctx, options{configPath: rill.ConfigPath, credentialsDir: credentialsDir, answer: 30 * time.Second, grace: 5 * time.Second,
 		idle: 5 * time.Second, emptyPages: 10_000_000},

@@ -44,7 +44,8 @@ func connect(ctx context.Context, o options, cfg *config, sec secrets, grace tim
 	// The handshake knows no context: closing the connection ends it.
 	connected := context.AfterFunc(cctx, func() { tcp.Close() })
 
-	keys := &hostKeys{host: cfg.Host, port: cfg.Port, pins: cfg.pins, insecure: cfg.InsecureIgnoreHostKey, log: log}
+	keys := &hostKeys{host: cfg.Host, port: cfg.Port, pins: cfg.pins, insecure: cfg.InsecureIgnoreHostKey,
+		pinTo: cfg.pinTo, log: log}
 	// The library's defaults still have SHA-1 key exchanges; these do not.
 	algos := ssh.SupportedAlgorithms()
 	sshConn, chans, reqs, err := ssh.NewClientConn(tcp, addr, &ssh.ClientConfig{

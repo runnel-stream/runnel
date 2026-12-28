@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 // Bounds of what the client holds in memory.
@@ -53,22 +55,123 @@ type runner struct {
 	// the topic takes that.
 	batch      atomic.Int32
 	topicBatch bool
-	// sofar is what a message about timeoutMs adds.
+	// sofar is what a message about timeoutMs or a refused broker adds.
 	sofar string
 }
 
+// pin keeps the client to the brokers the credential is for. The client also
+// logs in to the brokers that the cluster says it has, and that answer must
+// not send the login anywhere else.
+type pin struct {
+	credential string
+	allowed    map[string]bool
+	dial       func(ctx context.Context, network, addr string) (net.Conn, error)
+	// refuse ends the work of the node. The client meets some brokers only
+	// by chance and keeps some errors to itself, so that without it a node
+	// would now fail, now succeed and now wait for nothing.
+	refuse context.CancelCauseFunc
+}
+
+// newPin is the pin of sec. Its connections are made as the client itself
+// makes them, which has no hook before that.
+func newPin(credential string, sec secrets, useTLS bool, timeout time.Duration, refuse context.CancelCauseFunc) *pin {
+	d := &net.Dialer{Timeout: timeout}
+	p := &pin{credential: credential, allowed: sec.allowed, dial: d.DialContext, refuse: refuse}
+	if useTLS {
+		// It fills in the name to check from the address.
+		p.dial = (&tls.Dialer{NetDialer: d, Config: sec.tlsConfig()}).DialContext
+	}
+	return p
+}
+
+// check refuses the addresses that the credential is not for.
+func (p *pin) check(addrs ...string) error {
+	var bad []string
+	for _, a := range addrs {
+		if addr, ok := brokerAddr(a); !ok || !p.allowed[addr] {
+			bad = append(bad, a)
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	err := &refusedError{p.credential, bad}
+	p.refuse(err)
+	return err
+}
+
+// ping asks the brokers of the config, one after another, which ones the
+// cluster has, and checks them all before the client gets to know them.
+func (p *pin) ping(ctx context.Context, client *kgo.Client) error {
+	var last error
+	for _, b := range client.SeedBrokers() {
+		req := kmsg.NewPtrMetadataRequest()
+		req.Topics = []kmsg.MetadataRequestTopic{} // none; nil would be all
+		resp, err := b.Request(ctx, req)
+		if err != nil {
+			if last = err; ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		var addrs []string
+		for _, b := range resp.(*kmsg.MetadataResponse).Brokers {
+			addrs = append(addrs, net.JoinHostPort(b.Host, strconv.Itoa(int(b.Port))))
+		}
+		return p.check(addrs...)
+	}
+	return last
+}
+
+// DialContext is for every connection of the client.
+func (p *pin) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if err := p.check(addr); err != nil {
+		return nil, err
+	}
+	return p.dial(ctx, network, addr)
+}
+
+// refusedError is why brokers were not connected to.
+type refusedError struct {
+	credential string
+	addrs      []string
+}
+
+// Bounds of what the cluster's answer can put in the log.
+const (
+	maxRefusedNamed = 5
+	maxRefusedAddr  = 200
+)
+
+func (e *refusedError) Error() string {
+	var names []string
+	for _, a := range e.addrs[:min(len(e.addrs), maxRefusedNamed)] {
+		if len(a) > maxRefusedAddr {
+			a = strings.ToValidUTF8(a[:maxRefusedAddr], "") + "…"
+		}
+		names = append(names, a)
+	}
+	list := strings.Join(names, ", ")
+	if n := len(e.addrs) - len(names); n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Sprintf("the cluster advertised brokers that are not in the key brokers of the credential %s: %s. Nothing was sent to them. If they belong to the cluster, whoever manages the credential has to add them to that key, each as host:port", e.credential, list)
+}
+
 // connect logs in to a broker and looks the topic up, within
-// connectTimeoutMs.
-func (r *runner) connect(ctx context.Context, sec secrets) error {
+// connectTimeoutMs. refuse ends ctx when the client is about to connect to a
+// broker the credential is not for.
+func (r *runner) connect(ctx context.Context, sec secrets, refuse context.CancelCauseFunc) error {
 	cfg := r.cfg
 	limit := cfg.connectTimeout()
 	r.batch.Store(batchBytes)
+	// Brokers are tried one after another: none may use up the time of the
+	// others.
+	dialTimeout := limit / time.Duration(len(cfg.Brokers))
 	opts := []kgo.Opt{
 		kgo.SeedBrokers(cfg.Brokers...),
 		kgo.ClientID("runnel-kafka"),
-		// Brokers are tried one after another: none may use up the time of
-		// the others.
-		kgo.DialTimeout(limit / time.Duration(len(cfg.Brokers))),
+		kgo.DialTimeout(dialTimeout),
 		kgo.RequestTimeoutOverhead(answerTime),
 		kgo.RetryTimeout(limit),
 		kgo.DisableClientMetrics(),
@@ -77,7 +180,12 @@ func (r *runner) connect(ctx context.Context, sec secrets) error {
 		// The client asks when it first sends to the topic.
 		kgo.ProducerBatchMaxBytesFn(func(string) int32 { return r.batch.Load() }),
 	}
-	if cfg.TLS {
+	var p *pin
+	switch {
+	case sec.allowed != nil:
+		p = newPin(cfg.Credential, sec, cfg.TLS, dialTimeout, refuse)
+		opts = append(opts, kgo.Dialer(p.DialContext))
+	case cfg.TLS:
 		opts = append(opts, kgo.DialTLSConfig(sec.tlsConfig()))
 	}
 	if m := sec.mechanism(cfg.SASL); m != nil {
@@ -95,7 +203,11 @@ func (r *runner) connect(ctx context.Context, sec secrets) error {
 
 	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	if err := within(cctx, client.Ping); err != nil {
+	ping := client.Ping
+	if p != nil {
+		ping = func(ctx context.Context) error { return p.ping(ctx, client) }
+	}
+	if err := within(cctx, ping); err != nil {
 		r.close()
 		if cctx.Err() != nil && ctx.Err() == nil {
 			return fmt.Errorf("no broker of %s answered within %v (connectTimeoutMs)", strings.Join(cfg.Brokers, ", "), limit)

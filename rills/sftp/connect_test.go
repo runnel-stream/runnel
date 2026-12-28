@@ -52,7 +52,7 @@ func TestConfigErrors(t *testing.T) {
 		`{` + conn + `"mode":"list","path":"x","hostKey":"what is this"}`:                                        "hostKey: line 1",
 		`{` + conn + `"mode":"list","path":"x","insecureIgnoreHostKey":true,"hostKey":"` + pub(newKey(t)) + `"}`: "leave one of them out",
 	} {
-		code, out, log := exec(t, withPassword(t), cfg, "")
+		code, out, log := exec(t, creds(t, map[string]string{"password": password}), cfg, "")
 		if code != 1 || !strings.Contains(log, want) {
 			t.Errorf("%s: exit %d %q: %s, want %q", cfg, code, out, log, want)
 		}
@@ -79,7 +79,7 @@ func TestCredentialErrors(t *testing.T) {
 		"wrong passphrase": {map[string]string{"privateKey": locked, "passphrase": "pa55phrase"}, "does not open"},
 		"known hosts":      {map[string]string{"password": password, "knownHosts": "x"}, "box/knownHosts: line 1"},
 	} {
-		code, out, log := exec(t, creds(t, c.files), `{"host":"h","user":"u","credential":"box",`+listAll+`}`, "")
+		code, out, log := exec(t, creds(t, c.files), `{"host":"127.0.0.1","user":"u","credential":"box",`+listAll+`}`, "")
 		wantFail(t, code, out, log, c.want)
 		for _, l := range strings.Split(locked, "\n") {
 			if l != "" && !strings.HasPrefix(l, "-") && strings.Contains(log, l) {
@@ -111,7 +111,7 @@ func TestLogin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newServer(t, c.server)
 			s.put(t, "a", "1")
-			code, out, log := exec(t, creds(t, c.files), `{`+s.conn()+listAll+`}`, "")
+			code, out, log := exec(t, s.creds(t, c.files), `{`+s.conn()+listAll+`}`, "")
 			if code != 0 || !strings.Contains(out, `"path":"a"`) {
 				t.Errorf("exit %d %q: %s", code, out, log)
 			}
@@ -124,7 +124,7 @@ func TestLogin(t *testing.T) {
 
 func TestLoginRefused(t *testing.T) {
 	s := newServer(t, serverOpts{})
-	code, out, log := exec(t, creds(t, map[string]string{"password": "s3cr3t-wrong"}), `{`+s.conn()+listAll+`}`, "")
+	code, out, log := exec(t, s.creds(t, map[string]string{"password": "s3cr3t-wrong"}), `{`+s.conn()+listAll+`}`, "")
 	wantFail(t, code, out, log, "logging in to 127.0.0.1:", "as partner", "unable to authenticate")
 
 	// Only a password is answered.
@@ -144,27 +144,28 @@ func TestHostKey(t *testing.T) {
 	mine := s.hostLine()
 	print := ssh.FingerprintSHA256(s.host.PublicKey())
 	pinIt := []string{"No login was tried", "ssh-ed25519 key with the fingerprint " + print,
-		"`ssh-keyscan -t ed25519 -p " + strconv.Itoa(s.port) + " 127.0.0.1`", "hostKey"}
+		"`ssh-keyscan -t ed25519 -p " + strconv.Itoa(s.port) + " 127.0.0.1`"}
 
 	for name, c := range map[string]struct {
 		hostKey, knownHosts string
 		want                []string // nil: accepted
 	}{
-		"key":               {hostKey: mine},
-		"key and comment":   {hostKey: "# from the partner\r\n" + mine + " root@box\r\n"},
-		"second line":       {hostKey: other + "\n" + mine},
-		"known_hosts line":  {hostKey: at + " " + mine},
-		"hashed":            {knownHosts: knownhosts.HashHostname(at) + " " + mine + "\n"},
-		"wildcard":          {knownHosts: "[127.*]:" + strconv.Itoa(s.port) + " " + mine},
-		"credential":        {hostKey: other, knownHosts: at + " " + mine},
-		"missing":           {want: append(pinIt, "no host key is given")},
-		"mismatch":          {hostKey: other, want: append(pinIt, "not the key given for it")},
-		"credential's":      {knownHosts: at + " " + other, want: append(pinIt, "not the key given for it")},
-		"another host":      {hostKey: "example.com " + mine, want: append(pinIt, "for another host name or port")},
-		"another port":      {hostKey: "127.0.0.1 " + mine, want: append(pinIt, "for another host name or port")},
-		"excluded":          {knownHosts: "!" + at + ",[*]:* " + mine, want: append(pinIt, "for another host name or port")},
-		"revoked":           {hostKey: mine, knownHosts: "@revoked " + at + " " + mine, want: []string{"@revoked", print}},
-		"authority is none": {knownHosts: "@cert-authority " + at + " " + mine, want: append(pinIt, "no host key is given")},
+		"key":                 {hostKey: mine},
+		"key and comment":     {hostKey: "# from the partner\r\n" + mine + " root@box\r\n"},
+		"second line":         {hostKey: other + "\n" + mine},
+		"known_hosts line":    {hostKey: at + " " + mine},
+		"hashed":              {knownHosts: knownhosts.HashHostname(at) + " " + mine + "\n"},
+		"wildcard":            {knownHosts: "[127.*]:" + strconv.Itoa(s.port) + " " + mine},
+		"credential":          {knownHosts: at + " " + mine},
+		"credential's second": {knownHosts: at + " " + other + "\n" + at + " " + mine},
+		"missing":             {want: append(pinIt, "no host key is given")},
+		"mismatch":            {hostKey: other, want: append(pinIt, "not the key given for it")},
+		"credential's":        {knownHosts: at + " " + other, want: append(pinIt, "not the key given for it")},
+		"another host":        {hostKey: "example.com " + mine, want: append(pinIt, "for another host name or port")},
+		"another port":        {hostKey: "127.0.0.1 " + mine, want: append(pinIt, "for another host name or port")},
+		"excluded":            {knownHosts: "!" + at + ",[*]:* " + mine, want: append(pinIt, "for another host name or port")},
+		"revoked":             {knownHosts: mine + "\n@revoked " + at + " " + mine, want: []string{"@revoked", print}},
+		"authority is none":   {knownHosts: "@cert-authority " + at + " " + mine, want: append(pinIt, "no host key is given")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := s.logins.Load()
@@ -172,7 +173,10 @@ func TestHostKey(t *testing.T) {
 			if c.knownHosts != "" {
 				files["knownHosts"] = c.knownHosts
 			}
-			cfg := `{` + s.bare() + `"hostKey":` + quote(t, c.hostKey) + `,` + listAll + `}`
+			if c.hostKey != "" {
+				files["allowInsecureHostKey"] = "true"
+			}
+			cfg := `{` + s.conn() + `"hostKey":` + quote(t, c.hostKey) + `,` + listAll + `}`
 			code, out, log := exec(t, creds(t, files), cfg, "")
 			if c.want == nil {
 				if code != 0 {
@@ -181,6 +185,13 @@ func TestHostKey(t *testing.T) {
 				return
 			}
 			wantFail(t, code, out, log, c.want...)
+			if strings.Contains(log, "put the line") {
+				place := "into the key knownHosts of the credential box"
+				if c.hostKey != "" {
+					place = "into the config's hostKey"
+				}
+				wantLog(t, log, place)
+			}
 			if n := s.logins.Load(); n != before {
 				t.Error("a login was tried")
 			}
@@ -201,21 +212,22 @@ func TestHostKeyKinds(t *testing.T) {
 	keys := []ssh.Signer{newKey(t), ecdsaSigner(t), rsaHost}
 	s := newServer(t, serverOpts{hostKeys: keys})
 	for _, k := range keys {
-		code, out, log := exec(t, withPassword(t), `{`+s.bare()+`"hostKey":"`+pub(k)+`",`+listAll+`}`, "")
+		code, out, log := exec(t, s.creds(t, map[string]string{"password": password, "knownHosts": pub(k)}), `{`+s.conn()+listAll+`}`, "")
 		if code != 0 {
 			t.Errorf("%s: exit %d %q: %s", k.PublicKey().Type(), code, out, log)
 		}
 	}
 	// Without the pinned kind the message still names the key there is.
 	s = newServer(t, serverOpts{hostKeys: keys[2:]})
-	code, out, log := exec(t, withPassword(t), `{`+s.bare()+`"hostKey":"`+pub(keys[0])+`",`+listAll+`}`, "")
+	code, out, log := exec(t, s.creds(t, map[string]string{"password": password, "knownHosts": pub(keys[0])}), `{`+s.conn()+listAll+`}`, "")
 	wantFail(t, code, out, log, ssh.FingerprintSHA256(rsaHost.PublicKey()), "ssh-keyscan -t rsa")
 }
 
 func TestInsecureIgnoreHostKey(t *testing.T) {
 	s := newServer(t, serverOpts{})
 	s.put(t, "a", "1")
-	code, out, log := exec(t, withPassword(t), `{`+s.bare()+`"insecureIgnoreHostKey":true,`+listAll+`}`, "")
+	dir := creds(t, map[string]string{"password": password, "allowInsecureHostKey": "true\n"})
+	code, out, log := exec(t, dir, `{`+s.conn()+`"insecureIgnoreHostKey":true,`+listAll+`}`, "")
 	if code != 0 || !strings.Contains(out, `"a"`) {
 		t.Errorf("exit %d %q", code, out)
 	}
@@ -224,7 +236,7 @@ func TestInsecureIgnoreHostKey(t *testing.T) {
 
 func TestNoLegacyKeyExchange(t *testing.T) {
 	s := newServer(t, serverOpts{kex: []string{ssh.InsecureKeyExchangeDH14SHA1}})
-	code, out, log := exec(t, withPassword(t), `{`+s.conn()+listAll+`}`, "")
+	code, out, log := exec(t, s.withPassword(t), `{`+s.conn()+listAll+`}`, "")
 	wantFail(t, code, out, log, "no common algorithm")
 }
 
@@ -233,14 +245,14 @@ func TestConnectTimeout(t *testing.T) {
 	must(t, err)
 	defer l.Close()
 	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	code, out, log := exec(t, withPassword(t), `{"host":"127.0.0.1","port":`+port+`,"user":"u","credential":"box","connectTimeoutMs":100,`+listAll+`}`, "")
+	code, out, log := exec(t, creds(t, map[string]string{"password": password}), `{"host":"127.0.0.1","port":`+port+`,"user":"u","credential":"box","connectTimeoutMs":100,`+listAll+`}`, "")
 	wantFail(t, code, out, log, "more than 100ms (connectTimeoutMs)")
 }
 
 // A server that goes silent must not hold the node forever.
 func TestSilentServer(t *testing.T) {
 	s := newServer(t, serverOpts{})
-	o := testOptions(t, withPassword(t), `{`+s.conn()+`"mode":"read"}`)
+	o := testOptions(t, s.withPassword(t), `{`+s.conn()+`"mode":"read"}`)
 	o.keepAlive, o.keepAliveTimeout = 20*time.Millisecond, 100*time.Millisecond
 	r := start(t, o)
 	eventually(t, "login", func() bool { return s.logins.Load() == 1 })
@@ -277,7 +289,7 @@ func TestSecretsInErrorsAreScrubbed(t *testing.T) {
 	signer, err := ssh.NewSignerFromKey(priv)
 	must(t, err)
 	s := newServer(t, serverOpts{userKey: signer.PublicKey()})
-	dir := creds(t, map[string]string{"privateKey": key, "passphrase": passphrase, "password": password})
+	dir := s.creds(t, map[string]string{"privateKey": key, "passphrase": passphrase, "password": password})
 	line := strings.Split(key, "\n")[1]
 	for _, secret := range []string{password, passphrase, line} {
 		code, out, log := exec(t, dir, `{`+s.conn()+`"mode":"read","paths":[`+quote(t, secret)+`]}`, "")

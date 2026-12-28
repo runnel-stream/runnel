@@ -25,7 +25,7 @@ spec:
         header: false
         columns: [id, customer, total, status, created_at]
     - id: write
-      rill: sql@0.1.1
+      rill: sql@0.1.2
       credentials: {static: shop-db}
       config:
         driver: postgres

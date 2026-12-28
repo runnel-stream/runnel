@@ -36,6 +36,7 @@ type options struct {
 }
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	defer stop()
 	os.Exit(run(ctx, options{configPath: rill.ConfigPath, credentialsDir: zipremote.CredentialsDir, retryWait: time.Second},

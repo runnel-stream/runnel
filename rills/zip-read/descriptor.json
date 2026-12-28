@@ -1,6 +1,6 @@
 {
   "name": "zip-read",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "source",
   "title": "Zip read",
   "description": "Writes the content of files of a zip archive on an HTTP server, one after another, read by range requests.",

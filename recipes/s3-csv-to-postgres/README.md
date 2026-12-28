@@ -13,7 +13,7 @@ Reads the CSV files under an S3 prefix and upserts their records into a PostgreS
 | Name | Kind | Keys or rights |
 |---|---|---|
 | `data-lake` | aws | a role that may `s3:GetObject` and `s3:ListBucket` on the bucket |
-| `shop-db` | static | `password` of the database user; `ca` when the server has a private certificate authority |
+| `shop-db` | static | `password` of the database user; `hosts`: the database server the login is for, `host:port`; `ca` when the server has a private certificate authority |
 
 ## What to change
 

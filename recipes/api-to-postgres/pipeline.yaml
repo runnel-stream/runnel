@@ -9,7 +9,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: fetch
-      rill: http@0.1.1
+      rill: http@0.1.2
       credentials: {static: orders-api}
       config:
         mode: source
@@ -32,7 +32,7 @@ spec:
           status: status
           updated_at: updated_at
     - id: write
-      rill: sql@0.1.1
+      rill: sql@0.1.2
       credentials: {static: shop-db}
       config:
         driver: postgres

@@ -31,7 +31,7 @@ func postgresConfig(cfg *config, sec secrets) (*pgconn.Config, error) {
 	mode := cfg.TLS
 	var err error
 	if sec.dsn != "" {
-		if pc, mode, err = parsePostgresDSN(cfg, sec.dsn); err != nil {
+		if pc, mode, err = parsePostgresDSN(cfg, sec); err != nil {
 			return nil, err
 		}
 	} else {
@@ -87,13 +87,18 @@ func postgresConfig(cfg *config, sec secrets) (*pgconn.Config, error) {
 }
 
 // certKeyRE finds the settings that name certificate files in a
-// keyword=value connection string.
-var certKeyRE = regexp.MustCompile(`(^|\s)(sslrootcert|sslcert|sslkey)\s*=`)
+// keyword=value connection string, serviceKeyRE those that take the server
+// from a file.
+var (
+	certKeyRE    = regexp.MustCompile(`(^|\s)(sslrootcert|sslcert|sslkey)\s*=`)
+	serviceKeyRE = regexp.MustCompile(`(^|\s)(service|servicefile)\s*=`)
+)
 
 // parsePostgresDSN reads the credential's connection string and the TLS
 // mode that holds for it. It has one entry per host: no fallback to plain
 // text.
-func parsePostgresDSN(cfg *config, dsn string) (*pgconn.Config, string, error) {
+func parsePostgresDSN(cfg *config, sec secrets) (*pgconn.Config, string, error) {
+	dsn := sec.dsn
 	// pgconn does not say which sslmode it read, nor from where: what it
 	// makes of the connection string with two defaults does.
 	parse := func(mode string) (*pgconn.Config, error) {
@@ -103,10 +108,15 @@ func parsePostgresDSN(cfg *config, dsn string) (*pgconn.Config, string, error) {
 		defer os.Unsetenv("PGSSLMODE")
 		return pgconn.ParseConfig(dsn)
 	}
-	certs := certKeyRE.MatchString(dsn)
+	certs, service := certKeyRE.MatchString(dsn), serviceKeyRE.MatchString(dsn)
 	if u, err := url.Parse(dsn); err == nil && u.Scheme != "" {
 		q := u.Query()
 		certs = q.Has("sslrootcert") || q.Has("sslcert") || q.Has("sslkey")
+		service = q.Has("service") || q.Has("servicefile")
+	}
+	if service {
+		// The file is looked for in HOME, which the author of a Pipeline sets.
+		return nil, "", fmt.Errorf("credential file %s/dsn sets service or servicefile, which is not supported: name the server in the dsn", cfg.Credential)
 	}
 	if certs {
 		return nil, "", fmt.Errorf("credential file %s/dsn sets sslrootcert, sslcert or sslkey: put the server's certificate authority in the credential's key ca; client certificates are not supported", cfg.Credential)
@@ -134,7 +144,15 @@ func parsePostgresDSN(cfg *config, dsn string) (*pgconn.Config, string, error) {
 		asks = tlsDisable
 	}
 	mode, err := cfg.tlsMode(asks)
-	return on, mode, err
+	if err != nil {
+		return nil, "", err
+	}
+	if hosts := networkHosts(on); len(hosts) > 0 && on.Password != "" {
+		if err := cfg.checkDSNLogin(asks, hosts, sec); err != nil {
+			return nil, "", err
+		}
+	}
+	return on, mode, nil
 }
 
 func errPostgresDSN(cfg *config) error {
@@ -155,6 +173,16 @@ func tlsOf(pc *pgconn.Config) (plain int, encrypted []*tls.Config) {
 		}
 	}
 	return plain, encrypted
+}
+
+// networkHosts are the hosts pc connects to over the network.
+func networkHosts(pc *pgconn.Config) (hosts []string) {
+	for _, f := range append([]*pgconn.FallbackConfig{{Host: pc.Host, Port: pc.Port}}, pc.Fallbacks...) {
+		if network, _ := pgconn.NetworkAddress(f.Host, f.Port); network != "unix" {
+			hosts = append(hosts, f.Host)
+		}
+	}
+	return hosts
 }
 
 // quoteKeyword quotes a value of a keyword=value connection string.

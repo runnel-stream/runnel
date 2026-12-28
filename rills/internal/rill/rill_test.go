@@ -3,8 +3,11 @@ package rill
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,5 +101,76 @@ func TestMarshalKeepsHTML(t *testing.T) {
 	b, err := Marshal(map[string]string{"a": "<b>&"})
 	if err != nil || string(b) != `{"a":"<b>&"}` {
 		t.Fatalf("%s %v", b, err)
+	}
+}
+
+func TestCleanEnv(t *testing.T) {
+	clean, dropped := cleanEnv([]string{"PATH=/bin", "GODEBUG=http2debug=2", "SSL_CERT_FILE=/x", "GODEBUGX=1", "SSL_CERT_DIR=", "GOTRACEBACK=crash", "HOME=/h"})
+	if got := strings.Join(clean, " "); got != "PATH=/bin GODEBUGX=1 HOME=/h" {
+		t.Errorf("clean: %s", got)
+	}
+	if got := strings.Join(dropped, " "); got != "GODEBUG SSL_CERT_FILE SSL_CERT_DIR GOTRACEBACK" {
+		t.Errorf("dropped: %s", got)
+	}
+	if clean, dropped := cleanEnv([]string{"PATH=/bin"}); len(clean) != 1 || dropped != nil {
+		t.Errorf("nothing to drop: %v %v", clean, dropped)
+	}
+}
+
+// TestCleanStartStartsAgain runs this test binary as a rill would start:
+// with GODEBUG set it must come up a second time without it.
+func TestCleanStartStartsAgain(t *testing.T) {
+	if os.Getenv("RILL_CLEANSTART_CHILD") == "1" {
+		CleanStart()
+		fmt.Printf("GODEBUG=%q SSL_CERT_FILE=%q KEPT=%q\n", os.Getenv("GODEBUG"), os.Getenv("SSL_CERT_FILE"), os.Getenv("KEPT"))
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCleanStartStartsAgain$")
+	cmd.Env = append(os.Environ(), "RILL_CLEANSTART_CHILD=1", "GODEBUG=http2debug=2", "SSL_CERT_FILE=/x", "KEPT=yes")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), `GODEBUG="" SSL_CERT_FILE="" KEPT="yes"`) {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// TestStaticCredentialRillsStartClean keeps CleanStart the first statement
+// of main in every rill whose descriptor takes a static credential.
+func TestStaticCredentialRillsStartClean(t *testing.T) {
+	descriptors, err := filepath.Glob("../../*/descriptor.json")
+	if err != nil || len(descriptors) < 30 {
+		t.Fatalf("%d descriptors: %v", len(descriptors), err)
+	}
+	checked := 0
+	for _, d := range descriptors {
+		b, err := os.ReadFile(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var desc struct {
+			Needs []struct {
+				Kind string `json:"kind"`
+			} `json:"needs"`
+		}
+		if err := json.Unmarshal(b, &desc); err != nil {
+			t.Fatalf("%s: %v", d, err)
+		}
+		static := false
+		for _, n := range desc.Needs {
+			static = static || n.Kind == "static"
+		}
+		if !static {
+			continue
+		}
+		checked++
+		src, err := os.ReadFile(filepath.Join(filepath.Dir(d), "main.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), "func main() {\n\trill.CleanStart()\n") {
+			t.Errorf("%s takes a static credential, and rill.CleanStart() is not the first statement of its main", filepath.Dir(d))
+		}
+	}
+	if checked < 12 {
+		t.Errorf("only %d rills with a static credential were found", checked)
 	}
 }

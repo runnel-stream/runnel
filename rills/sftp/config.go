@@ -69,7 +69,13 @@ type config struct {
 	CreateDirs bool   `json:"createDirs"` // write: of path; read: moveTo
 	FileMode   string `json:"fileMode"`   // write: octal permission bits
 
+	// pins are the keys of hostKey, or else of the credential's knownHosts.
 	pins []pin
+	// operatorPins says that the credential has knownHosts.
+	operatorPins bool
+	// pinTo is where the user can put the server's key, for a message.
+	pinTo string
+
 	perm fs.FileMode // of fileMode
 }
 
@@ -251,11 +257,12 @@ type secrets struct {
 }
 
 // readSecrets reads the credential, giving every secret to scrub before it
-// is used, and adds the keys of knownHosts to c's pins. Errors name the
-// file, never its content.
-func (c *config) readSecrets(dir string, scrub *scrubber) (secrets, error) {
+// is used. It refuses a server the credential is not for, and a config that
+// weakens the check of the server's key against the operator's word; the keys
+// of knownHosts become c's pins. Errors name the file, never its content.
+func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...any)) (secrets, error) {
 	files := map[string]string{}
-	for _, key := range []string{"password", "privateKey", "passphrase", "knownHosts"} {
+	for _, key := range []string{"password", "privateKey", "passphrase", "knownHosts", "hosts", "allowInsecureHostKey"} {
 		b, err := os.ReadFile(filepath.Join(dir, c.Credential, key))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -268,7 +275,8 @@ func (c *config) readSecrets(dir string, scrub *scrubber) (secrets, error) {
 			return secrets{}, fmt.Errorf("credential file %s/%s: %v", c.Credential, key, err)
 		}
 		files[key] = string(b)
-		if key != "knownHosts" { // public
+		switch key {
+		case "password", "privateKey", "passphrase": // the others are no secrets
 			scrub.add(string(b))
 			scrub.add(strings.TrimRight(string(b), "\r\n"))
 		}
@@ -277,6 +285,33 @@ func (c *config) readSecrets(dir string, scrub *scrubber) (secrets, error) {
 		if l = strings.TrimSpace(l); len(l) >= 8 && !strings.HasPrefix(l, "-----") {
 			scrub.add(l)
 		}
+	}
+	_, hasPassword := files["password"]
+	_, hasKey := files["privateKey"]
+	if !hasPassword && !hasKey {
+		return secrets{}, fmt.Errorf("the credential %s has neither the key password nor privateKey (does the node have the static credential %q?)",
+			c.Credential, c.Credential)
+	}
+	hosts, ok := files["hosts"]
+	if !ok {
+		has := "a password"
+		switch {
+		case hasPassword && hasKey:
+			has = "a password and a private key"
+		case hasKey:
+			has = "a private key"
+		}
+		return secrets{}, fmt.Errorf("the credential %s has %s and no key hosts, so nothing was sent: add the key hosts to it with the servers the login is for, such as sftp.example.com:22, or * for any server", c.Credential, has)
+	}
+	anyHost, err := c.checkHosts(hosts)
+	if err != nil {
+		return secrets{}, err
+	}
+	if anyHost {
+		log("WARNING: the key hosts of the credential %s has *: whoever edits the Pipeline can have its login sent to any server", c.Credential)
+	}
+	if err := c.checkHostKeySource(files, hasPassword); err != nil {
+		return secrets{}, err
 	}
 	for _, key := range []string{"password", "passphrase"} {
 		v, ok := files[key]
@@ -287,21 +322,46 @@ func (c *config) readSecrets(dir string, scrub *scrubber) (secrets, error) {
 	}
 	sec := secrets{password: files["password"]}
 	if text, ok := files["privateKey"]; ok {
-		var err error
 		if sec.key, err = parseKey(text, files["passphrase"]); err != nil {
 			return secrets{}, fmt.Errorf("credential file %s/privateKey %w", c.Credential, err)
 		}
 	}
-	if sec.password == "" && sec.key == nil {
-		return secrets{}, fmt.Errorf("the credential %s has neither the key password nor privateKey (does the node have the static credential %q?)",
-			c.Credential, c.Credential)
+	if c.operatorPins {
+		if c.pins, err = parsePins(files["knownHosts"]); err != nil {
+			return secrets{}, fmt.Errorf("credential file %s/knownHosts: %w", c.Credential, err)
+		}
 	}
-	pins, err := parsePins(files["knownHosts"])
-	if err != nil {
-		return secrets{}, fmt.Errorf("credential file %s/knownHosts: %w", c.Credential, err)
-	}
-	c.pins = append(c.pins, pins...)
 	return sec, nil
+}
+
+// checkHostKeySource decides whose word on the server's key counts. The
+// operator's knownHosts, even one without a key for this server, cannot be
+// replaced, added to or turned off by the config. Without it a config that
+// names the key, or turns the check off, decides who gets the password, which
+// the credential must allow. A private key's login does not show the key, so
+// with that alone the config may decide.
+func (c *config) checkHostKeySource(files map[string]string, hasPassword bool) error {
+	_, c.operatorPins = files["knownHosts"]
+	configDecides := !c.operatorPins && (!hasPassword || strings.TrimSpace(files["allowInsecureHostKey"]) == "true")
+	if configDecides {
+		c.pinTo = "the config's hostKey (or the credential's key knownHosts)"
+		return nil
+	}
+	c.pinTo = "the key knownHosts of the credential " + c.Credential
+	field, server := "", ""
+	switch {
+	case c.InsecureIgnoreHostKey:
+		field, server = "insecureIgnoreHostKey", "whatever machine answers"
+	case strings.TrimSpace(c.HostKey) != "":
+		field, server = "hostKey", "a server whose key the Pipeline names"
+	default:
+		return nil
+	}
+	if c.operatorPins {
+		return fmt.Errorf("config: %s is set, and the credential %s has the key knownHosts, which alone says what the server's key is, so nothing was sent: leave %s out", field, c.Credential, field)
+	}
+	return fmt.Errorf("config: %s sends the password to %s, and the credential %s does not allow that, so nothing was sent: "+
+		"put the server's key into the credential's key knownHosts, or, if it is meant, give the credential the key allowInsecureHostKey with the text true", field, server, c.Credential)
 }
 
 // parseKey reads a private key. Its errors go on after the key's name and

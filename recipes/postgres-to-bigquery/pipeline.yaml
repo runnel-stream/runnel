@@ -14,7 +14,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: read
-      rill: sql@0.1.1
+      rill: sql@0.1.2
       credentials: {static: shop-db}
       config:
         driver: postgres

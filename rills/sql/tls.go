@@ -106,12 +106,12 @@ func (c *config) connectError(addr string, err error) error {
 	var invalid x509.CertificateInvalidError
 	switch {
 	case errors.As(err, &host):
-		why = "it is not for the name the node connects to (if the host is an address or a proxy, set tlsServerName to a name in the certificate)"
+		why = "it is not for the name the node connects to (if the host is an address or a proxy, set tlsServerName to a name in the certificate that the credential's key hosts has too)"
 	case errors.As(err, &unknown):
 		why = "its certificate authority is not known"
 	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
 		why = "it has expired or is not valid yet"
 	}
-	return fmt.Errorf("connecting to %s: the server's certificate was not trusted: %s. Put the certificate authority of the server (PEM) in the key ca of the credential %s, or set tls: require, which encrypts without checking who the server is",
+	return fmt.Errorf("connecting to %s: the server's certificate was not trusted: %s. Put the certificate authority of the server (PEM) in the key ca of the credential %s, or, if the credential has no ca and its key allowUnverifiedTLS is true, set tls: require, which encrypts without checking who the server is",
 		addr, why, c.Credential)
 }

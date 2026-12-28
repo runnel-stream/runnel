@@ -34,6 +34,7 @@ type options struct {
 }
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	code := run(ctx, options{configPath: rill.ConfigPath, credentialsDir: CredentialsDir,
 		keepAlive: 30 * time.Second, keepAliveTimeout: 2 * time.Minute, stopGrace: 10 * time.Second},
@@ -93,7 +94,7 @@ func work(ctx context.Context, o options, scrub *scrubber, log func(string, ...a
 	if err := cfg.check(); err != nil {
 		return err
 	}
-	sec, err := cfg.readSecrets(o.credentialsDir, scrub)
+	sec, err := cfg.readSecrets(o.credentialsDir, scrub, log)
 	if err != nil {
 		return err
 	}

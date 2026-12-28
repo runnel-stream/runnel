@@ -67,7 +67,7 @@ metadata: {name: list-videos}
 spec:
   nodes:
     - id: list
-      rill: zip-list@0.1.0
+      rill: zip-list@0.1.1
       config: {url: "https://data.example.com/videos.zip", match: "*.mp4"}
     - id: push
       rill: queue-push@0.1.1
@@ -83,7 +83,7 @@ spec:
   retention: {afterEnd: 24h}
   nodes:
     - id: read
-      rill: zip-read@0.1.0
+      rill: zip-read@0.1.1
       config: {url: "{{$.url}}", member: "{{$.name}}"}
     - id: faces
       rill: face-landmarks@0.1.0

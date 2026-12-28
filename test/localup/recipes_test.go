@@ -87,8 +87,15 @@ func TestRecipes(t *testing.T) {
 	require.Zero(t, runnel(ctx, t, "up", "--tag", tag, "--no-console", "--wait", upWait), "runnel up")
 
 	password := startServers(ctx, t)
-	pwFile := filepath.Join(t.TempDir(), "password")
+	credDir := t.TempDir()
+	pwFile := filepath.Join(credDir, "password")
 	require.NoError(t, os.WriteFile(pwFile, []byte(password), 0o600))
+	// The operator's part of the credential: the one server the login is
+	// for, and a yes to the connection without TLS the test server takes.
+	hostsFile := filepath.Join(credDir, "hosts")
+	require.NoError(t, os.WriteFile(hostsFile, []byte(pgHost+":5432"), 0o600))
+	plainFile := filepath.Join(credDir, "allowPlaintext")
+	require.NoError(t, os.WriteFile(plainFile, []byte("true"), 0o600))
 
 	c, _ := openConsole(ctx, t)
 	c.want(ctx, http.StatusCreated, http.MethodPost, "/api/projects", obj{
@@ -103,7 +110,8 @@ func TestRecipes(t *testing.T) {
 	})
 	var out strings.Builder
 	code := credcli.Main(ctx, []string{"create", "shop-db", "--local", "--kind", "static", "--source", "static",
-		"--project", recipeProject, "--from-file", "password=" + pwFile}, &out, &out)
+		"--project", recipeProject, "--from-file", "password=" + pwFile,
+		"--from-file", "hosts=" + hostsFile, "--from-file", "allowPlaintext=" + plainFile}, &out, &out)
 	require.Zero(t, code, "runnel credential create: %s", out.String())
 
 	r := &recipeRun{t: t, c: c}
@@ -112,12 +120,12 @@ func TestRecipes(t *testing.T) {
 		require.True(t, ok, name)
 		r.install(ctx, rec.Rills...)
 	}
-	r.install(ctx, "sql@0.1.1", "kafka@0.1.1", "elasticsearch@0.1.0") // the checks' own nodes
+	r.install(ctx, "sql@0.1.2", "kafka@0.1.2", "elasticsearch@0.1.1") // the checks' own nodes
 
 	db := obj{"driver": "postgres", "credential": "shop-db", "host": pgHost, "database": "shop", "user": "postgres", "tls": "disable"}
 	query := func(name, sql string) []obj {
 		r.apply(ctx, chain(name,
-			obj{"id": "q", "rill": "sql@0.1.1", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query", "query": sql})}))
+			obj{"id": "q", "rill": "sql@0.1.2", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query", "query": sql})}))
 		return r.rows(ctx, r.run(ctx, name, nil), "q")
 	}
 	query("make-orders", `CREATE TABLE orders (id bigint PRIMARY KEY, customer text, total numeric(12,2), status text, updated_at timestamptz, created_at timestamptz)`)
@@ -219,7 +227,7 @@ func TestRecipes(t *testing.T) {
 		r.apply(ctx, obj{"apiVersion": "runnel.stream/v1alpha1", "kind": "Pipeline", "metadata": obj{"name": "produce"}, "spec": obj{
 			"nodes": []any{
 				obj{"id": "rows", "rill": "inline@0.1.1", "config": obj{"value": strings.Join(msgs, "\n")}},
-				obj{"id": "send", "rill": "kafka@0.1.1", "config": obj{"mode": "produce", "brokers": []string{kafkaAddr}, "topic": "orders", "keyField": "key", "valueField": "value"}},
+				obj{"id": "send", "rill": "kafka@0.1.2", "config": obj{"mode": "produce", "brokers": []string{kafkaAddr}, "topic": "orders", "keyField": "key", "valueField": "value"}},
 				obj{"id": "end", "rill": "devnull@0.1.0"}},
 			"edges": []any{obj{"from": "rows", "to": "send"}, obj{"from": "send", "to": "end"}}}})
 		r.run(ctx, "produce", nil)
@@ -253,7 +261,7 @@ func TestRecipes(t *testing.T) {
 		require.Empty(t, r.rows(ctx, r.run(ctx, "kafka-to-elasticsearch", nil), "shape"), "a second Run reads nothing new")
 
 		r.apply(ctx, chain("find",
-			obj{"id": "q", "rill": "elasticsearch@0.1.0", "config": obj{"mode": "search", "url": searchURL, "index": "orders"}}))
+			obj{"id": "q", "rill": "elasticsearch@0.1.1", "config": obj{"mode": "search", "url": searchURL, "index": "orders"}}))
 		// A document is found once the index was refreshed, within a second.
 		var found []obj
 		waitFor(ctx, t, 3*recipeRunWait, "the five documents in the index", func() (bool, string) {

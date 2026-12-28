@@ -55,10 +55,14 @@ Credentials: the gcs rills and `bigquery` use the Google client's default creden
 (the shim's metadata stand-in, `GCE_METADATA_HOST`); the s3 rills use the
 AWS SDK's default chain (the shim's
 `AWS_CONTAINER_CREDENTIALS_FULL_URI`); `http` reads a static
-credential's files under `/runnel/credentials/<name>/<key>`, and so do
-`sql` (key `password`, or `dsn`, and optionally `ca`), `slack` (key
+credential's files under `/runnel/credentials/<name>/<key>` (the key the
+config names, `hosts`, the only servers it may be sent to, and optionally
+`ca` and `allowPlaintext`), and so do
+`sql` (key `password` with `hosts`, the only servers it may be sent to, or
+`dsn`, and optionally `ca`, `allowPlaintext` and `allowUnverifiedTLS`), `slack` (key
 `token` or `webhookUrl`) and `sftp` (key `password`, or `privateKey` with
-an optional `passphrase`, and optionally `knownHosts`), and `dbt` (key
+an optional `passphrase`, `hosts`, required with either, `knownHosts`,
+needed with a password, and optionally `allowInsecureHostKey`), and `dbt` (key
 `password` and optionally `ca` for PostgreSQL, `gitToken` for a private
 repository), which takes the `gcp` credential for BigQuery and `gs://`, and
 the `aws` one for `s3://`, and `kafka` (keys `username` and `password`,

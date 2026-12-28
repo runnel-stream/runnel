@@ -23,13 +23,14 @@ type mysql struct {
 // mysqlConfig is the connection of cfg. Its errors hold no secret.
 func mysqlConfig(cfg *config, sec secrets) (*mysqldriver.Config, error) {
 	mc := mysqldriver.NewConfig()
-	mode := cfg.TLS
+	mode, asks := cfg.TLS, ""
 	if sec.dsn != "" {
 		var err error
 		if mc, err = mysqldriver.ParseDSN(sec.dsn); err != nil {
 			return nil, fmt.Errorf("credential file %s/dsn is not a MySQL connection string (user:password@tcp(host:3306)/database)", cfg.Credential)
 		}
-		if mode, err = cfg.tlsMode(mysqlTLSMode(mc)); err != nil {
+		asks = mysqlTLSMode(mc)
+		if mode, err = cfg.tlsMode(asks); err != nil {
 			return nil, err
 		}
 	} else {
@@ -42,6 +43,10 @@ func mysqlConfig(cfg *config, sec secrets) (*mysqldriver.Config, error) {
 	}
 	if mc.Net == "unix" {
 		host = "" // a path is no name
+	} else if sec.dsn != "" && mc.Passwd != "" {
+		if err := cfg.checkDSNLogin(asks, []string{host}, sec); err != nil {
+			return nil, err
+		}
 	}
 	mc.TLS, mc.TLSConfig, mc.AllowFallbackToPlaintext = cfg.tlsConfig(mode, host, sec), "", false
 	if mode == tlsVerifyFull && mc.TLS.ServerName == "" {

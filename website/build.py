@@ -130,6 +130,19 @@ runnel up</code></pre>
 </div></section>
 
 <section><div class="wrap">
+  <p class="kicker">How it works</p>
+  <h2>Containers pass rows to each other. Your bucket remembers them.</h2>
+  <p class="lead">A node is a container that reads rows on stdin and writes rows on stdout. Runnel starts one pod per node, carries the rows from one to the next, and keeps them in your object storage on the way.</p>
+  @@PARTS@@
+  <div class="grid3">
+    <div class="card"><h3>1. Write it</h3><p class="dim">You, or your agent, write a Pipeline: nodes and the edges between them. The operator answers whether it is valid, and why not when it is not.</p></div>
+    <div class="card"><h3>2. Run it</h3><p class="dim">A Run makes a pod for every node. A small shim in each pod feeds your program its input and takes its output. Your program needs no SDK.</p></div>
+    <div class="card"><h3>3. Lose a machine</h3><p class="dim">Rows already written are in the bucket. A node whose pod is gone starts again alone; the nodes before it do not run again.</p></div>
+  </div>
+  <div class="row" style="margin-top:22px"><a class="btn ghost" href="/docs/how-it-works">How it works, in full</a></div>
+</div></section>
+
+<section><div class="wrap">
   <p class="kicker">How it looks</p>
   <h2>A pipeline is a short YAML file. Or one sentence to an agent.</h2>
   <div class="grid2">
@@ -485,8 +498,40 @@ COMPARE_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Comp
     "".join('<a class="card" href="/compare/' + c["name"] + '"><h3>' + esc(c["title"]) + '</h3><p>' + inline(c["summary"]) + '</p></a>' for c in COMPARES) +
     '</div></div></section>')
 
+def parts_svg():
+    """The parts of an installation and what goes between them, drawn as the pipeline graphs are."""
+    W, H = 196, 58
+    boxes = {  # name: (x, y, title, what)
+        "you": (20, 176, "you or an agent", "CLI, MCP, browser"),
+        "console": (268, 176, "console", "API, screens, tools"),
+        "operator": (516, 40, "operator", "a pod for every node"),
+        "coordinator": (516, 176, "coordinator", "carries the rows"),
+        "broker": (516, 312, "credential broker", "short-lived logins"),
+        "pods": (764, 108, "node pods", "shim + your container"),
+        "bucket": (764, 244, "your bucket", "rows, logs, history"),
+    }
+    edges = [("you", "console"), ("console", "operator"), ("console", "coordinator"), ("operator", "pods"),
+             ("coordinator", "pods"), ("broker", "pods"), ("coordinator", "bucket")]
+    out = ['<svg class="graph" viewBox="0 0 980 410" width="980" height="410" role="img" aria-label="'
+           'You or an agent talk to the console. The operator makes a pod for every node, the coordinator carries the rows '
+           'between the pods and keeps them in your bucket, and the credential broker gives the pods short-lived logins.">']
+    for a, b in edges:
+        x1, y1 = boxes[a][0] + W, boxes[a][1] + H / 2
+        x2, y2 = boxes[b][0], boxes[b][1] + H / 2
+        mx = (x1 + x2) / 2
+        out.append('<path class="edge" d="M%d %d C%d %d %d %d %d %d"/>' % (x1, y1, mx, y1, mx, y2, x2, y2))
+        out.append('<circle class="dot" cx="%d" cy="%d" r="3"/><circle class="dot" cx="%d" cy="%d" r="3"/>' % (x1, y1, x2, y2))
+    for x, y, title, what in boxes.values():
+        out.append('<g><rect class="node" x="%d" y="%d" width="%d" height="%d" rx="10"/>' % (x, y, W, H)
+                   + '<text class="id" x="%d" y="%d">%s</text><text class="rill" x="%d" y="%d">%s</text></g>'
+                   % (x + 14, y + 24, esc(title), x + 14, y + 43, esc(what)))
+    out.append("</svg>")
+    return "".join(out)
+
+PARTS = '<div class="graphwrap">' + parts_svg() + '</div>'
+
 GUIDE = "https://github.com/runnel-stream/runnel/blob/main/docs/guide/"
-DOC_ORDER = ["first-pipeline", "connect-agent", "recipes"]
+DOC_ORDER = ["first-pipeline", "how-it-works", "connect-agent", "recipes"]
 MORE_GUIDES = [("local", "Runnel on your machine", "What runnel up makes, where the data is, what was tested."),
     ("agents", "Coding agents", "Every tool, the waits and the rules."), ("rills", "Rills", "Ready-made nodes, and how to write one."),
     ("credentials", "Credentials", "Short-lived cloud credentials and static secrets for nodes."), ("queues", "Queues", "One Run per work item."),
@@ -512,11 +557,12 @@ def doc_page(d):
     others = "".join('<a class="btn ghost" href="/docs/' + o["name"] + '">' + esc(o["title"]) + '</a>' for o in DOCS if o is not d)
     return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/docs">Docs</a></p><h1>' + esc(d["title"]) + '</h1>'
             '<p class="lead">' + inline(d["summary"]) + '</p></div></section>'
+            + ('<section class="tight"><div class="wrap">' + PARTS + '</div></section>' if d["name"] == "how-it-works" else '') +
             '<section class="tight"><div class="wrap"><div class="md">' + md(d["body"]) + '</div></div></section>'
             '<section class="tight"><div class="wrap"><h2>More</h2><div class="row">' + others + '<a class="btn ghost" href="/docs">All docs</a></div></div></section>')
 
 DOCS_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Docs</p><h1>Start here</h1>'
-    '<p class="lead">Three short pages take you from an empty machine to a finished Run and an agent that writes the next pipeline. The reference guides are in the repository.</p></div></section>'
+    '<p class="lead">Four short pages take you from an empty machine to a finished Run and an agent that writes the next pipeline. The reference guides are in the repository.</p></div></section>'
     '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
     "".join('<a class="card" href="/docs/' + d["name"] + '"><h3>' + esc(d["title"]) + '</h3><p class="dim">' + inline(d["summary"]) + '</p></a>' for d in DOCS) +
     '</div></div></section>'
@@ -584,7 +630,7 @@ def page(path, html, title, desc, js=""):
 bundle = {
   "layouts": {"main": {"html": LAYOUT_HTML, "css": LAYOUT_CSS, "js": LAYOUT_JS}},
   "pages": [
-    page("/", fill(HOME), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account."),
+    page("/", fill(HOME.replace("@@PARTS@@", PARTS)), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account."),
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
     page("/rills", fill(RILLS), "%d pipeline nodes: SQL, Kafka, BigQuery, S3, dbt | Runnel rills" % len(RILL_LIST), "The catalogue of ready-made Runnel pipeline nodes: PostgreSQL and MySQL, BigQuery, Kafka, MongoDB, Redis, Elasticsearch, S3 and GCS, dbt, HTTP, Python, JavaScript, PyTorch, Slack, email and SFTP."),

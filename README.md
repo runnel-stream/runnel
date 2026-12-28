@@ -46,7 +46,7 @@ Without Homebrew, take the binary for your platform from the
 [releases](https://github.com/runnel-stream/runnel/releases), or build it:
 
     go build -o bin/runnel ./cmd/runnel
-    bin/runnel up --tag 0.3.3
+    bin/runnel up --tag 0.3.4
 
 A binary built from source has no release version, so it needs `--tag` to
 say which images to install.
@@ -60,6 +60,7 @@ a GCS or S3-compatible bucket. See [deploy/README.md](deploy/README.md) and
 ## Documentation
 
 Start with [your first pipeline](docs/guide/first-pipeline.md),
+[how Runnel works](docs/guide/how-it-works.md),
 [connect your agent](docs/guide/connect-agent.md) and
 [the recipe command](docs/guide/recipes.md).
 

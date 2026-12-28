@@ -13,8 +13,8 @@ Fetches a JSON list from an HTTP API every hour and upserts its items into a Pos
 
 | Name | Kind | Keys |
 |---|---|---|
-| `orders-api` | static | `token`: the API's bearer token |
-| `shop-db` | static | `password` of the database user; `ca` when the server has a private certificate authority |
+| `orders-api` | static | `token`: the API's bearer token; and `hosts`: the server the token may be sent to, such as `api.example.com` |
+| `shop-db` | static | `password` of the database user; `hosts`: the database server the login is for, `host:port`; `ca` when the server has a private certificate authority |
 
 ## What to change
 

@@ -32,6 +32,7 @@ const killWait = time.Second
 var started = func() {}
 
 func main() {
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	defer stop()
 	r := runner{config: rill.ConfigPath, credentials: credentialsDir, tmp: os.TempDir(),

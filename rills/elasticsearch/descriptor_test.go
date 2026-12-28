@@ -25,7 +25,7 @@ func descriptor(t *testing.T, name string) *pipeline.Descriptor {
 
 func TestDescriptor(t *testing.T) {
 	d := descriptor(t, "elasticsearch")
-	if d.Version != "0.1.0" || d.Category != "transform" || !d.Network || d.Input == nil || d.Recovery != "atomic" {
+	if d.Version != "0.1.1" || d.Category != "transform" || !d.Network || d.Input == nil || d.Recovery != "atomic" {
 		t.Errorf("version %q, category %q, network %v, input %v, recovery %q", d.Version, d.Category, d.Network, d.Input, d.Recovery)
 	}
 	if want := []pipeline.Need{{Kind: "static", Name: "Elasticsearch login or API key", Optional: true}}; !reflect.DeepEqual(d.Needs, want) {

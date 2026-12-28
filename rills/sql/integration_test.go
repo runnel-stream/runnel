@@ -49,7 +49,7 @@ func targetOf(t *testing.T, driver, env string) target {
 
 func (g target) runAs(ctx context.Context, file, value, conn, cfg string, in io.Reader) (int, string, string) {
 	g.t.Helper()
-	return g.runWith(ctx, map[string]string{file: value}, `"tls":"disable",`+conn+cfg, in)
+	return g.runWith(ctx, map[string]string{file: value, "db/allowPlaintext": "true", "db/hosts": "*"}, `"tls":"disable",`+conn+cfg, in)
 }
 
 func (g target) runWith(ctx context.Context, files map[string]string, cfg string, in io.Reader) (int, string, string) {
@@ -242,7 +242,7 @@ func testVerifyFull(g target, env string) {
 		"another ca":         {newCA(g.t, "other").pem, "", "not trusted"},
 		"another name":       {string(ca), `"tlsServerName":"nothing.test",`, "not trusted: it is not for the name"},
 	} {
-		files := map[string]string{"db/dsn": g.dsn}
+		files := map[string]string{"db/dsn": g.dsn, "db/hosts": "nothing.test", "db/allowUnverifiedTLS": "true"}
 		if tc.ca != "" {
 			files["db/ca"] = tc.ca
 		}

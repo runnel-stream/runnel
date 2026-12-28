@@ -30,6 +30,9 @@ type secrets struct {
 	username, password string
 	ca                 *x509.CertPool    // nil: the system's
 	cert               []tls.Certificate // of the client; none or one
+	// allowed are the brokers the login or the certificate is for, as
+	// brokerAddr writes them; nil: any.
+	allowed map[string]bool
 }
 
 // readSecrets reads the credential, giving every secret to scrub before it
@@ -65,8 +68,10 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 	}
 	pins, pinned := files["brokers"]
 	anyBroker := strings.TrimSpace(pins) == "*"
+	var allowed map[string]bool
 	if pinned && !anyBroker {
-		if err := c.checkPins(pins); err != nil {
+		var err error
+		if allowed, err = c.checkPins(pins); err != nil {
 			return sec, err
 		}
 	}
@@ -93,7 +98,7 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		if !c.TLS && strings.TrimSpace(files["allowPlaintext"]) != "true" {
 			return sec, fmt.Errorf("sasl %s without tls sends the login over a connection anyone in the network path can read, and the credential %s does not allow that: nothing was sent to any broker. Set tls: true, or give the credential the key allowPlaintext with the text true", c.SASL, c.Credential)
 		}
-		sec.username, sec.password = files["username"], files["password"]
+		sec.username, sec.password, sec.allowed = files["username"], files["password"], allowed
 	} else if _, ok := files["username"]; ok {
 		log("the credential %s has a username, which is not used: sasl is none", c.Credential)
 	}
@@ -124,15 +129,22 @@ func (c *config) readSecrets(dir string, scrub *scrubber, log func(string, ...an
 		if err != nil {
 			return sec, fmt.Errorf("credential files %s/clientCert and %s/clientKey are not a certificate and its unencrypted private key in PEM form", c.Credential, c.Credential)
 		}
-		sec.cert = []tls.Certificate{pair}
+		if !pinned {
+			return sec, fmt.Errorf("the credential %s has a client certificate but no key brokers, which says where it may be used: nothing was sent to any broker. Add the key to the credential, with the host:port of each broker it is for (or * for any broker)", c.Credential)
+		}
+		if anyBroker && c.SASL == saslNone { // with sasl it was said above
+			log("WARNING: the key brokers of the credential %s is *: its client certificate is used with whatever broker the config names", c.Credential)
+		}
+		sec.cert, sec.allowed = []tls.Certificate{pair}, allowed
 	}
 	return sec, nil
 }
 
 // checkPins makes sure that every broker of the config is in the
-// credential's list. The list is the operator's: without it whoever writes a
-// Pipeline could have the login sent to a host of their own.
-func (c *config) checkPins(text string) error {
+// credential's list, and gives the list. The list is the operator's: without
+// it whoever writes a Pipeline could have the login sent to a host of their
+// own.
+func (c *config) checkPins(text string) (map[string]bool, error) {
 	allowed := map[string]bool{}
 	for _, b := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
 		if b = strings.TrimSpace(b); b == "" {
@@ -140,19 +152,19 @@ func (c *config) checkPins(text string) error {
 		}
 		addr, ok := brokerAddr(b)
 		if !ok {
-			return fmt.Errorf("credential file %s/brokers is not a list of host:port, with commas or line ends between them", c.Credential)
+			return nil, fmt.Errorf("credential file %s/brokers is not a list of host:port, with commas or line ends between them", c.Credential)
 		}
 		allowed[addr] = true
 	}
 	if len(allowed) == 0 {
-		return fmt.Errorf("credential file %s/brokers is empty: name the brokers it is for", c.Credential)
+		return nil, fmt.Errorf("credential file %s/brokers is empty: name the brokers it is for", c.Credential)
 	}
 	for i, b := range c.Brokers {
 		if addr, _ := brokerAddr(b); !allowed[addr] {
-			return fmt.Errorf("config: brokers[%d] is not one of those the credential %s is for (its key brokers): nothing was sent to any broker", i, c.Credential)
+			return nil, fmt.Errorf("config: brokers[%d] is not one of those the credential %s is for (its key brokers): nothing was sent to any broker", i, c.Credential)
 		}
 	}
-	return nil
+	return allowed, nil
 }
 
 // parseCA is stricter than AppendCertsFromPEM, which skips what it cannot

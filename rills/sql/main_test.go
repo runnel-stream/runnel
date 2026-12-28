@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -43,11 +44,22 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// creds makes a credentials directory with files name/key = value.
+// creds makes a credentials directory with files name/key = value. A
+// credential with a password and no hosts gets the hosts the tests connect
+// to; "-" as hosts leaves the key out.
 func creds(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
+	files = maps.Clone(files)
+	for p := range maps.Clone(files) {
+		if name, ok := strings.CutSuffix(p, "/password"); ok && files[name+"/hosts"] == "" {
+			files[name+"/hosts"] = "127.0.0.1, h"
+		}
+	}
 	for p, v := range files {
+		if strings.HasSuffix(p, "/hosts") && v == "-" {
+			continue
+		}
 		f := filepath.Join(dir, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			t.Fatal(err)
@@ -292,10 +304,10 @@ func TestStatementTimeout(t *testing.T) {
 func TestReadSecrets(t *testing.T) {
 	dir := creds(t, map[string]string{"db/password": secret + "\r\n", "two/password": "a\nb", "empty/password": "\n", "d/dsn": "x"})
 	host := config{Credential: "db", Host: "h"}
-	if s, err := host.readSecrets(dir); err != nil || s != (secrets{password: secret}) {
+	if s, err := host.readSecrets(dir, t.Logf); err != nil || s != (secrets{password: secret}) {
 		t.Errorf("%+v, %v", s, err)
 	}
-	if s, err := (&config{Credential: "d"}).readSecrets(dir); err != nil || s != (secrets{dsn: "x"}) {
+	if s, err := (&config{Credential: "d"}).readSecrets(dir, t.Logf); err != nil || s != (secrets{dsn: "x"}) {
 		t.Errorf("%+v, %v", s, err)
 	}
 	for cfg, want := range map[*config]string{
@@ -304,7 +316,7 @@ func TestReadSecrets(t *testing.T) {
 		{Credential: "no", Host: "h"}:    `no/password: no such file or directory (does the node have the static credential "no"?)`,
 		{Credential: "db"}:               "without host in the config",
 	} {
-		if _, err := cfg.readSecrets(dir); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := cfg.readSecrets(dir, t.Logf); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%+v: %v, want %q", cfg, err, want)
 		}
 	}

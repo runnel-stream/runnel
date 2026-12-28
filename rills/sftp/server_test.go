@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -47,7 +48,8 @@ type server struct {
 	port   int
 	host   ssh.Signer // the ed25519 host key
 	logins atomic.Int32
-	frozen atomic.Bool // answers nothing more
+	dials  atomic.Int32 // connections accepted
+	frozen atomic.Bool  // answers nothing more
 
 	mu    sync.Mutex
 	conns []net.Conn
@@ -122,6 +124,7 @@ func newServer(t testing.TB, o serverOpts) *server {
 			if err != nil {
 				return
 			}
+			s.dials.Add(1)
 			s.mu.Lock()
 			s.conns = append(s.conns, conn)
 			s.mu.Unlock()
@@ -209,17 +212,22 @@ func (s *server) hostLine() string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.host.PublicKey())))
 }
 
-// conn is the connection's part of the config, with the host key pinned.
+// conn is the connection's part of the config. The host key is the
+// credential's.
 func (s *server) conn() string {
-	return s.bare() + `"hostKey":` + strconv.Quote(s.hostLine()) + `,`
-}
-
-func (s *server) bare() string {
 	return `"host":"127.0.0.1","port":` + strconv.Itoa(s.port) + `,"user":"partner","credential":"box",`
 }
 
-// creds makes the credential box with the given keys.
+// creds makes the credential box with the given keys, for the test servers.
 func creds(t testing.TB, files map[string]string) string {
+	t.Helper()
+	all := map[string]string{"hosts": "127.0.0.1"}
+	maps.Copy(all, files)
+	return rawCreds(t, all)
+}
+
+// rawCreds makes the credential box with the given keys and no others.
+func rawCreds(t testing.TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	must(t, os.Mkdir(filepath.Join(dir, "box"), 0o755))
@@ -229,8 +237,16 @@ func creds(t testing.TB, files map[string]string) string {
 	return dir
 }
 
-func withPassword(t testing.TB) string {
-	return creds(t, map[string]string{"password": password + "\n"})
+// withPassword makes the credential box with the password and s's key.
+func (s *server) withPassword(t testing.TB) string {
+	return s.creds(t, map[string]string{"password": password + "\n"})
+}
+
+// creds makes the credential box with the given keys and s's key.
+func (s *server) creds(t testing.TB, files map[string]string) string {
+	all := map[string]string{"knownHosts": s.hostLine()}
+	maps.Copy(all, files)
+	return creds(t, all)
 }
 
 func testOptions(t testing.TB, dir, cfg string) options {
