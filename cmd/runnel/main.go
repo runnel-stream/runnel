@@ -9,6 +9,8 @@
 // runs, shows one and prints a node's log from the console's run history
 // (package runscli), and `runnel cost` prints what the cluster's machines
 // cost, by project, pipeline, queue and the rest (package costcli), and
+// `runnel recipe …` lists the ready-made pipelines, shows and saves one and
+// applies one to an environment (package recipecli), and
 // `runnel up`, `runnel down` and `runnel status` run Runnel on this machine
 // in a cluster of its own in Docker, and `runnel status --context` shows
 // another cluster's Runnel and its nodes (package localcli). Run `runnel help`.
@@ -29,6 +31,7 @@ import (
 	"runnel.stream/runnel/internal/localcli"
 	"runnel.stream/runnel/internal/mcpcli"
 	"runnel.stream/runnel/internal/queuecli"
+	"runnel.stream/runnel/internal/recipecli"
 	"runnel.stream/runnel/internal/runscli"
 )
 
@@ -45,6 +48,7 @@ runnel mcp serves Runnel's MCP tools on stdio, for a coding agent; see 'runnel m
 runnel credential creates, rotates, deletes and lists Credentials; see 'runnel credential --help'.
 runnel runs lists runs, shows one and prints a node's log; see 'runnel runs --help'.
 runnel cost prints what the cluster's machines cost (an estimate); see 'runnel cost --help'.
+runnel recipe lists ready-made pipelines and applies one to an environment; see 'runnel recipe --help'.
 runnel version prints the version of this binary.
 
 `
@@ -61,7 +65,7 @@ func localSignals() []os.Signal {
 }
 
 // run dispatches the top-level commands. Everything but up, down, status,
-// install, console, mcp, credential, runs, cost and version goes to queuecli, which
+// install, console, mcp, credential, runs, cost, recipe and version goes to queuecli, which
 // keeps its own usage and errors.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) > 0 {
@@ -94,6 +98,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return costcli.Main(ctx, args[1:], stdout, stderr)
+		case "recipe":
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return recipecli.Main(ctx, args[1:], stdout, stderr)
 		case "version", "-version", "--version":
 			fmt.Fprintln(stdout, "runnel", install.CLIVersion())
 			return 0

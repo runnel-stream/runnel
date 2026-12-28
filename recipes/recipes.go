@@ -2,7 +2,8 @@
 // folder per recipe, with a README.md, a pipeline.yaml, and where the recipe
 // has them a queue.yaml, a schedule.yaml, a notifier.yaml and a params.json
 // (params a Run of the Pipeline can be started with). An agent reads them
-// through the console's get_recipe tool; a person reads the folders.
+// through the console's get_recipe tool; a person reads the folders or uses
+// `runnel recipe` (package recipecli).
 //
 // A README's first line is "# Title" and its second a summary of one
 // sentence. The hosts, buckets and names in a recipe are examples: whoever
@@ -13,6 +14,9 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -84,7 +88,11 @@ func load() []Recipe {
 	}
 	var out []Recipe
 	for _, d := range dirs { // ReadDir sorts by name
-		r, err := loadOne(d.Name())
+		sub, err := fs.Sub(files, d.Name())
+		if err != nil {
+			panic(err)
+		}
+		r, err := loadOne(sub, d.Name(), true)
 		if err != nil {
 			panic(fmt.Sprintf("recipe %s: %v", d.Name(), err))
 		}
@@ -93,16 +101,29 @@ func load() []Recipe {
 	return out
 }
 
-func loadOne(name string) (Recipe, error) {
-	readme, err := files.ReadFile(name + "/README.md")
+// FromDir reads a recipe from a folder on disk: one that `runnel recipe save`
+// wrote and a person changed, or one of their own. It must hold a
+// pipeline.yaml; the other files are optional. The recipe is named after the
+// folder.
+func FromDir(dir string) (Recipe, error) {
+	abs, err := filepath.Abs(dir)
 	if err != nil {
+		return Recipe{}, err
+	}
+	return loadOne(os.DirFS(abs), filepath.Base(abs), false)
+}
+
+// loadOne reads the recipe name from files, its folder.
+func loadOne(files fs.FS, name string, needReadme bool) (Recipe, error) {
+	readme, err := fs.ReadFile(files, "README.md")
+	if err != nil && needReadme {
 		return Recipe{}, err
 	}
 	title, rest, _ := strings.Cut(string(readme), "\n")
 	summary, _, _ := strings.Cut(rest, "\n")
 	r := Recipe{Name: name, Title: strings.TrimPrefix(title, "# "), Summary: summary, Readme: string(readme)}
 	for _, f := range objectFiles {
-		b, err := files.ReadFile(name + "/" + f.file)
+		b, err := fs.ReadFile(files, f.file)
 		if err != nil {
 			continue // the recipe has no such object
 		}
@@ -138,7 +159,7 @@ func loadOne(name string) (Recipe, error) {
 	if len(r.Objects) == 0 || r.Objects[0].Kind != "Pipeline" {
 		return Recipe{}, fmt.Errorf("no pipeline.yaml")
 	}
-	if b, err := files.ReadFile(name + "/params.json"); err == nil {
+	if b, err := fs.ReadFile(files, "params.json"); err == nil {
 		if !json.Valid(b) {
 			return Recipe{}, fmt.Errorf("params.json is not JSON")
 		}
