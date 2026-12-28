@@ -10,6 +10,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
       <a href="/recipes">Recipes</a>
+      <a href="/docs">Docs</a>
       <a class="cta" href="https://github.com/runnel-stream/runnel">Get it on GitHub</a>
     </nav>
   </div>
@@ -28,6 +29,7 @@ LAYOUT_HTML = '''<a class="skip" href="#main">Skip to content</a>
       <a href="/security">Your data</a>
       <a href="/rills">Rills</a>
       <a href="/recipes">Recipes</a>
+      <a href="/docs">Docs</a>
       <a href="/compare">Compare</a>
       <a href="https://github.com/runnel-stream/runnel">GitHub</a>
       <a href="/llms.txt">llms.txt</a>
@@ -87,6 +89,8 @@ form.access input,form.access textarea{width:100%;background:#080a0c;border:1px 
 form.access textarea{min-height:96px;resize:vertical}form.access input:focus,form.access textarea:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:transparent}
 .foot{padding:44px 0 60px}.footgrid{display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap}
 .foot nav{display:flex;gap:22px;flex-wrap:wrap}.foot nav a{color:var(--dim)}.foot p{max-width:360px;margin-top:12px;font-size:14.5px}
+.prewrap{position:relative}.prewrap pre{padding-right:74px}.prewrap .copy{position:absolute;top:8px;right:8px;background:var(--panel);color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:3px 9px;font:600 11px/1.5 var(--mono);cursor:pointer}
+.prewrap .copy:hover,.prewrap .copy:focus-visible{color:var(--text);border-color:var(--dim)}
 @media (max-width:820px){.grid3,.grid2{grid-template-columns:1fr}section{padding:56px 0}.hero{padding:60px 0 52px}
 .burger{display:block}.nav{display:none;position:absolute;left:0;right:0;top:60px;background:var(--bg);border-bottom:1px solid var(--line);flex-direction:column;align-items:flex-start;padding:16px 24px;gap:16px}.nav.open{display:flex}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}'''
@@ -95,7 +99,13 @@ LAYOUT_JS = '''(function(){
   var b=document.querySelector('.burger'),n=document.querySelector('.nav');
   if(b&&n){b.addEventListener('click',function(){var o=n.classList.toggle('open');b.setAttribute('aria-expanded',o?'true':'false');});}
   var p=location.pathname.replace(/\\/$/,'')||'/';
-  document.querySelectorAll('.nav a').forEach(function(a){var h=a.getAttribute('href');if(h===p){a.classList.add('on');a.setAttribute('aria-current','page');}});
+  document.querySelectorAll('.nav a').forEach(function(a){var h=a.getAttribute('href');if(h===p||(h!=='/'&&p.indexOf(h+'/')===0)){a.classList.add('on');a.setAttribute('aria-current','page');}});
+  if(navigator.clipboard){document.querySelectorAll('pre').forEach(function(pre){
+    var w=document.createElement('div');w.className='prewrap';if(pre.style.maxWidth){w.style.maxWidth=pre.style.maxWidth;}if(pre.style.marginTop){w.style.marginTop=pre.style.marginTop;pre.style.marginTop='0';}
+    pre.parentNode.insertBefore(w,pre);w.appendChild(pre);
+    var c=document.createElement('button');c.type='button';c.className='copy';c.textContent='Copy';c.setAttribute('aria-label','Copy to clipboard');
+    c.addEventListener('click',function(){navigator.clipboard.writeText(pre.textContent.replace(/\\n$/,'')).then(function(){c.textContent='Copied';setTimeout(function(){c.textContent='Copy';},1500);});});
+    w.appendChild(c);});}
 })();'''
 
 HOME = '''<section class="hero"><div class="wrap">
@@ -106,7 +116,7 @@ HOME = '''<section class="hero"><div class="wrap">
   <pre style="max-width:720px;margin-top:28px;font-size:15px;padding:22px 24px"><code><span class="c"># all you need is Docker</span>
 brew install runnel-stream/tap/runnel
 runnel up</code></pre>
-  <p class="note" style="margin-top:10px;max-width:none">No cluster yet? The CLI creates a small one on your machine. <code style="white-space:nowrap">runnel install</code> uses a cluster of your own.</p>
+  <p class="note" style="margin-top:10px;max-width:none">One more command runs <a href="/docs/first-pipeline">your first pipeline</a>. No cluster yet? The CLI creates a small one on your machine. <code style="white-space:nowrap">runnel install</code> uses a cluster of your own.</p>
 </div></section>
 
 <section><div class="wrap">
@@ -402,12 +412,34 @@ def recipes():
         tested = body.split("## Tested", 1)[1]
         state = "schemas checked" if "Not run end to end yet" in tested else "run in part" if "Run in part" in tested else "run end to end"
         out.append({"name": name, "title": title[2:], "summary": summary, "body": body, "rills": rills, "state": state,
+                    "open": "credentials:" not in open(d + "pipeline.yaml").read(),
                     "flow": [x for x in re.findall(r"rill: ([a-z0-9-]+)@", open(d + "pipeline.yaml").read()) if x not in ("inline", "devnull")],
                     "graph": graph.svg(yaml.safe_load(open(d + "pipeline.yaml")), "The nodes of the pipeline " + name),
                     "files": [(f, open(d + f).read()) for f in files]})
+    out.sort(key=lambda r: (r["name"] != "first-pipeline", r["name"]))
     return out
 
 RECIPES = recipes()
+
+def run_it(r):
+    n, flags = r["name"], " --local --project demo --env dev"
+    pre = lambda t: '<pre style="max-width:820px"><code>' + t + '</code></pre>'
+    p = lambda t, top=True: '<p class="dim" style="max-width:820px' + (';margin-top:14px' if top else '') + '">' + t + '</p>'
+    first = p('From a terminal. The first command needs only Docker; skip it when you have a cluster with Runnel, and leave out <code>--local</code>.', False)
+    if r["open"]:
+        assert n == "first-pipeline", "the examples below name its nodes"
+        return (first + pre('runnel up --no-console\nrunnel recipe apply ' + n + flags + ' --create --install-rills --run') +
+                p('It needs no credential: the command installs the rills, writes the pipeline, starts a Run and waits for its end. <a href="/docs/first-pipeline">Your first pipeline</a> goes through it step by step. To change a value:') +
+                pre('runnel recipe apply ' + n + flags + ' --run --set orders.generate.count=1000000') +
+                p('Or tell your agent, connected with <code>runnel mcp --local</code>:') +
+                pre('Set up the Runnel recipe ' + n + ' in project demo, environment dev. Run it and show me five rows that passed the node mark.'))
+    return (first + pre('runnel up --no-console\nrunnel recipe apply ' + n + flags + ' --create --install-rills') +
+            p('It installs the rills, writes the objects and names the credentials you still have to make. A schedule is applied suspended. The hosts and names are examples; give yours with <code>--set NODE.FIELD=VALUE</code>, or save the files and change them:') +
+            pre('runnel recipe save ' + n + '\n<span class="c"># change the files, then</span>\nrunnel recipe apply ./' + n + flags) +
+            p('With the credentials made, <code>--run</code> starts a Run and waits for its end. <a href="/docs/recipes">The recipe command</a> has the rest.') +
+            pre('runnel recipe apply ./' + n + flags + ' --run') +
+            p('Or tell your agent, connected with <code>runnel mcp --local</code>:') +
+            pre('Read the recipe ' + n + ' with get_recipe and set it up in project demo, environment dev. Ask me for the hosts and credential names.'))
 
 def recipe_page(r):
     pills = "".join('<span class="pill">' + esc(x) + "</span>" for x in r["rills"])
@@ -416,14 +448,7 @@ def recipe_page(r):
             '<p class="lead">' + inline(r["summary"]) + '</p><div class="pills">' + pills + '<span class="pill"><a href="#tested" style="color:inherit">' + r["state"] + '</a></span></div>'
             '<div class="row"><a class="btn" href="' + REPO + r["name"] + '">Get it on GitHub</a><a class="btn ghost" href="/recipes">All recipes</a></div></div></section>'
             '<section class="tight"><div class="wrap"><h2>The pipeline</h2><div class="graphwrap">' + r["graph"] + '</div></div></section>'
-            '<section class="tight"><div class="wrap"><h2>Run it</h2>'
-            '<p class="dim" style="max-width:820px">From a terminal. The first command needs only Docker; skip it when you have a cluster with Runnel, and leave out <code>--local</code>.</p>'
-            '<pre style="max-width:820px"><code>runnel up\nrunnel recipe apply ' + r["name"] + ' --local --project demo --env dev --create --install-rills</code></pre>'
-            '<p class="dim" style="max-width:820px;margin-top:14px">It installs the rills, writes the objects and names the credentials you still have to make. A schedule is applied suspended. To put your own hosts and names in first:</p>'
-            '<pre style="max-width:820px"><code>runnel recipe save ' + r["name"] + '\n<span class="c"># change the files, then</span>\nrunnel recipe apply ./' + r["name"] + ' --local --project demo --env dev --create --install-rills</code></pre>'
-            '<p class="dim" style="max-width:820px;margin-top:14px">Or tell your agent, connected with <code>runnel mcp --local</code>:</p>'
-            '<pre style="max-width:820px"><code>Read the recipe ' + r["name"] + ' with get_recipe and set it up in project demo, environment dev. Ask me for the hosts and credential names.</code></pre>'
-            '</div></section>'
+            '<section class="tight"><div class="wrap"><h2>Run it</h2>' + run_it(r) + '</div></section>'
             '<section><div class="wrap"><div class="md">' + md(r["body"]) + '</div></div></section>'
             '<section><div class="wrap"><h2>The objects</h2><p class="dim">Copy them, change the hosts, buckets and names to yours, and apply them. The names here are examples.</p>'
             '<div class="md" style="max-width:none">' + files + '</div></div></section>')
@@ -458,6 +483,45 @@ COMPARE_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Comp
     '<p class="lead">Runnel is young and small. Each page says where it is built differently, and where the other tool is the better choice.</p></div></section>'
     '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
     "".join('<a class="card" href="/compare/' + c["name"] + '"><h3>' + esc(c["title"]) + '</h3><p>' + inline(c["summary"]) + '</p></a>' for c in COMPARES) +
+    '</div></div></section>')
+
+GUIDE = "https://github.com/runnel-stream/runnel/blob/main/docs/guide/"
+DOC_ORDER = ["first-pipeline", "connect-agent", "recipes"]
+MORE_GUIDES = [("local", "Runnel on your machine", "What runnel up makes, where the data is, what was tested."),
+    ("agents", "Coding agents", "Every tool, the waits and the rules."), ("rills", "Rills", "Ready-made nodes, and how to write one."),
+    ("credentials", "Credentials", "Short-lived cloud credentials and static secrets for nodes."), ("queues", "Queues", "One Run per work item."),
+    ("schedules", "Schedules", "Runs on a cron."), ("alerts", "Alerts", "A webhook when a Run fails."), ("history", "Run history", "Every Run kept, and SQL over it."),
+    ("cost", "Cost", "What the machines cost, by project and pipeline."), ("parallel-nodes", "Parallel nodes", "Many pods for one node."),
+    ("large-data", "Large data", "Streams that do not fit in memory."), ("console", "The console", "The screens."), ("operations", "Operations", "Installing and running Runnel on a cluster.")]
+
+def docs():
+    out = []
+    for name in DOC_ORDER:
+        text = open("../docs/guide/" + name + ".md").read()
+        for other in DOC_ORDER:  # these three are pages of the site
+            text = text.replace(GUIDE + other + ".md", "https://runnel.stream/docs/" + other)
+        title, _, rest = text.split("\n", 2)
+        summary, body = rest.split("\n", 1)
+        assert title.startswith("# ") and summary.strip() and not body.split("\n", 1)[0].strip(), name
+        out.append({"name": name, "title": title[2:], "summary": summary, "body": body})
+    return out
+
+DOCS = docs()
+
+def doc_page(d):
+    others = "".join('<a class="btn ghost" href="/docs/' + o["name"] + '">' + esc(o["title"]) + '</a>' for o in DOCS if o is not d)
+    return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/docs">Docs</a></p><h1>' + esc(d["title"]) + '</h1>'
+            '<p class="lead">' + inline(d["summary"]) + '</p></div></section>'
+            '<section class="tight"><div class="wrap"><div class="md">' + md(d["body"]) + '</div></div></section>'
+            '<section class="tight"><div class="wrap"><h2>More</h2><div class="row">' + others + '<a class="btn ghost" href="/docs">All docs</a></div></div></section>')
+
+DOCS_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Docs</p><h1>Start here</h1>'
+    '<p class="lead">Three short pages take you from an empty machine to a finished Run and an agent that writes the next pipeline. The reference guides are in the repository.</p></div></section>'
+    '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
+    "".join('<a class="card" href="/docs/' + d["name"] + '"><h3>' + esc(d["title"]) + '</h3><p class="dim">' + inline(d["summary"]) + '</p></a>' for d in DOCS) +
+    '</div></div></section>'
+    '<section class="tight"><div class="wrap"><h2>The guides</h2><p class="lead">Kept next to the code they describe, on GitHub.</p><div class="grid3">' +
+    "".join('<a class="card" href="' + GUIDE + n + '.md"><h3>' + esc(t) + '</h3><p class="dim">' + esc(x) + '</p></a>' for n, t, x in MORE_GUIDES) +
     '</div></div></section>')
 
 import json as _json
@@ -524,9 +588,11 @@ bundle = {
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
     page("/rills", fill(RILLS), "%d pipeline nodes: SQL, Kafka, BigQuery, S3, dbt | Runnel rills" % len(RILL_LIST), "The catalogue of ready-made Runnel pipeline nodes: PostgreSQL and MySQL, BigQuery, Kafka, MongoDB, Redis, Elasticsearch, S3 and GCS, dbt, HTTP, Python, JavaScript, PyTorch, Slack, email and SFTP."),
-    page("/recipes", RECIPES_INDEX, "Pipeline recipes: Postgres, BigQuery, Kafka, dbt | Runnel", "Ready-made Runnel pipelines for common data jobs: an HTTP API or CSV files into PostgreSQL, PostgreSQL into BigQuery, Kafka into Elasticsearch, dbt with Slack alerts, and PyTorch batch inference from a queue."),
+    page("/recipes", RECIPES_INDEX, "Pipeline recipes: Postgres, BigQuery, Kafka, dbt | Runnel", "Ready-made Runnel pipelines for common data jobs: a first pipeline that needs no credential, an HTTP API or CSV files into PostgreSQL, PostgreSQL into BigQuery, Kafka into Elasticsearch, dbt with Slack alerts, and PyTorch batch inference from a queue."),
   ] + [page("/recipes/" + r["name"], recipe_page(r), r["title"] + " pipeline | Runnel recipes", r["summary"]) for r in RECIPES]
     + [page("/rills/" + d["name"], rill_page(d), *rill_seo(d)) for d in RILL_LIST]
+    + [page("/docs", DOCS_INDEX, "Runnel docs: first pipeline, agents, recipes", "Start with Runnel: a first pipeline on your own machine with Docker, connecting a coding agent over MCP, and the recipe command. With links to the reference guides.")]
+    + [page("/docs/" + d["name"], doc_page(d), d["title"] + " | Runnel docs", d["summary"]) for d in DOCS]
     + [page("/compare", COMPARE_INDEX, "Runnel vs Airflow, Dagster, Argo Workflows, Prefect, Modal", "Where Runnel is built differently from Airflow, Dagster, Argo Workflows, Prefect and Modal, and where each of them is the better choice.")]
     + [page("/compare/" + c["name"], compare_page(c), c["title"] + ": when to pick which", c["summary"]) for c in COMPARES],
   "publish": True,

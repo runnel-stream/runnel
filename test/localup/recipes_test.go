@@ -29,6 +29,7 @@ import (
 	"runnel.stream/runnel/internal/install"
 	"runnel.stream/runnel/internal/local"
 	pl "runnel.stream/runnel/internal/pipeline"
+	"runnel.stream/runnel/internal/recipecli"
 	"runnel.stream/runnel/recipes"
 )
 
@@ -141,6 +142,47 @@ func TestRecipes(t *testing.T) {
 			{"id": 2.0, "customer": "c-2", "total": "7.00", "status": "open"},
 			{"id": 3.0, "customer": "c-1", "total": "99.99", "status": "paid"},
 		}, got)
+	})
+
+	t.Run("first-pipeline", func(t *testing.T) {
+		// Through the command a newcomer types: the rills installed, the
+		// pipeline applied, a Run started and waited for.
+		apply := func(more ...string) string {
+			var out strings.Builder
+			args := append([]string{"apply", "first-pipeline", "--local", "--project", recipeProject, "--env", environment, "--install-rills", "--run"}, more...)
+			require.Zero(t, recipecli.Main(ctx, args, &out, &out), "runnel recipe %s:\n%s", strings.Join(args, " "), out.String())
+			m := regexp.MustCompile(`(?m)^Run (\S+) succeeded`).FindStringSubmatch(out.String())
+			require.NotNil(t, m, out.String())
+			return m[1]
+		}
+		whole := apply()
+		first := r.records(ctx, whole, "orders", true)
+		require.Len(t, first, 100, "the first hundred of the thousand orders")
+		require.Contains(t, first[0], `"id":1`)
+
+		// Forty orders, so that every row of every node can be read back.
+		run := apply("--set", "orders.generate.count=40")
+		orders := r.rows(ctx, run, "orders")
+		require.Len(t, orders, 40)
+		var paid int
+		for _, o := range orders {
+			if o["paid"] == true {
+				paid++
+			}
+		}
+		require.NotZero(t, paid)
+		marked := r.rows(ctx, run, "mark")
+		require.Len(t, marked, paid, "only the paid orders pass")
+		for _, o := range marked {
+			want := "small"
+			if o["total"].(float64) >= 500 {
+				want = "big"
+			}
+			require.Equal(t, want, o["size"], "%v", o)
+		}
+		csv := r.records(ctx, run, "csv", false)
+		require.Len(t, csv, paid+1, "a header and one line per paid order")
+		require.Equal(t, "id,customer,total,size,created_at", csv[0])
 	})
 
 	t.Run("s3-csv-to-postgres", func(t *testing.T) {
@@ -342,15 +384,8 @@ func (r *recipeRun) run(ctx context.Context, pipeline string, params obj) string
 // rows are the records a node of a Run wrote, each a JSON object.
 func (r *recipeRun) rows(ctx context.Context, run, node string) []obj {
 	r.t.Helper()
-	var sample struct {
-		Records   []string `json:"records"`
-		Truncated bool     `json:"truncated"`
-	}
-	r.c.want(ctx, http.StatusOK, http.MethodGet,
-		recipeEnv+"/runs/"+run+"/streams/"+node+"/"+pl.DefaultPort+"?records=100", nil, &sample)
-	require.False(r.t, sample.Truncated)
 	var out []obj
-	for _, rec := range sample.Records {
+	for _, rec := range r.records(ctx, run, node, false) {
 		var o obj
 		require.NoError(r.t, json.Unmarshal([]byte(rec), &o), "record %q", rec)
 		out = append(out, o)
@@ -471,4 +506,20 @@ func startServers(ctx context.Context, t *testing.T) (password string) {
 		return len(pods.Items) == 5 && len(waiting) == 0, strings.Join(waiting, ", ")
 	})
 	return password
+}
+
+// records are the first records, a hundred at most, that a node of a Run
+// wrote; more than that is a failure unless more may be there.
+func (r *recipeRun) records(ctx context.Context, run, node string, more bool) []string {
+	r.t.Helper()
+	var sample struct {
+		Records   []string `json:"records"`
+		Truncated bool     `json:"truncated"`
+	}
+	r.c.want(ctx, http.StatusOK, http.MethodGet,
+		recipeEnv+"/runs/"+run+"/streams/"+node+"/"+pl.DefaultPort+"?records=100", nil, &sample)
+	if !more {
+		require.False(r.t, sample.Truncated)
+	}
+	return sample.Records
 }

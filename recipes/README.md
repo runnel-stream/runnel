@@ -4,6 +4,7 @@ Ready-made pipelines for common jobs. Each folder is one recipe:
 
 | Recipe | |
 |---|---|
+| [`first-pipeline`](first-pipeline/) | generated orders, filtered and written as CSV: needs no credential, so start here |
 | [`api-to-postgres`](api-to-postgres/) | a JSON list from an HTTP API, upserted into a table every hour |
 | [`postgres-to-bigquery`](postgres-to-bigquery/) | yesterday's rows of a table, loaded into BigQuery every night |
 | [`kafka-to-elasticsearch`](kafka-to-elasticsearch/) | what is new in a topic, indexed every five minutes |
@@ -29,6 +30,19 @@ runnel recipe save api-to-postgres            # writes ./api-to-postgres to chan
 runnel recipe apply ./api-to-postgres --project shop --env dev --create --install-rills
 ```
 
+The first recipe needs nothing but the cluster, so one command takes it
+from nothing to a finished Run:
+
+```sh
+runnel recipe apply first-pipeline --project demo --env dev --create --install-rills --run
+```
+
+`--run` starts a Run once everything is applied and waits until it has
+ended; it starts nothing while a Credential is missing. For a few values
+there is no need to save the folder: `--set write.host=db.internal` sets
+`host` in the config of the node `write`, and `--param day=2026-12-27` gives
+the Run a param over the recipe's `params.json`.
+
 `apply` takes a recipe's name too, and applies it as written. It installs
 the rills when asked, writes the objects, and names the Credentials the
 pipeline still needs. A Schedule is applied suspended unless you add
@@ -38,7 +52,7 @@ console, or through an agent, which gets the recipes from the console's MCP
 tool `get_recipe`.
 
 Each README ends with **Tested**: whether the recipe was run end to end, and
-what that run did not cover. `test/localup` runs the three that need no cloud
+what that run did not cover. `test/localup` runs the four that need no cloud
 account on a local cluster.
 
 `recipes_test.go` resolves each Pipeline against the descriptors of the

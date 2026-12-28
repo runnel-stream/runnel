@@ -35,7 +35,7 @@ func TestGetRecipe(t *testing.T) {
 		require.NotEmpty(t, r.Rills, r.Name)
 		require.Equal(t, "Pipeline", r.Objects[0], r.Name)
 	}
-	require.Equal(t, []string{"api-to-postgres", "dbt-then-slack", "kafka-to-elasticsearch",
+	require.Equal(t, []string{"api-to-postgres", "dbt-then-slack", "first-pipeline", "kafka-to-elasticsearch",
 		"postgres-to-bigquery", "queue-pytorch-inference", "s3-csv-to-postgres"}, names)
 
 	for _, head := range list.Recipes {

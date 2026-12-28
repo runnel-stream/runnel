@@ -1,0 +1,39 @@
+# Generates a thousand orders, keeps the paid ones, marks the big ones and
+# writes them as CSV. It needs no credential and no server: a first Run on
+# a new cluster. See README.md.
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: first-pipeline}
+spec:
+  nodes:
+    - id: orders
+      rill: mock@0.1.1
+      config:
+        generate:
+          count: 1000
+          fields:
+            id: seq
+            customer: string
+            total: float
+            paid: bool
+            created_at: time
+    # A row that the function returns null for is left out.
+    - id: mark
+      rill: js@0.2.0
+      config:
+        code: |
+          function transform(row) {
+            if (!row.paid) return null;
+            row.size = row.total >= 500 ? "big" : "small";
+            return row;
+          }
+    - id: csv
+      rill: json-csv@0.1.1
+      config:
+        columns: [id, customer, total, size, created_at]
+    - id: end
+      rill: devnull@0.1.0
+  edges:
+    - {from: orders, to: mark}
+    - {from: mark, to: csv}
+    - {from: csv, to: end}

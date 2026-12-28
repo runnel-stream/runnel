@@ -49,9 +49,10 @@ const (
 
 // Waits; variables so that tests need not sit through them.
 var (
-	envWait     = 3 * time.Minute // a new environment to be Ready
-	installWait = 5 * time.Minute // one rill to be installed (its image is pulled)
-	applyWait   = 2 * time.Minute // one object to be applied
+	envWait     = 3 * time.Minute  // a new environment to be Ready
+	installWait = 5 * time.Minute  // one rill to be installed (its image is pulled)
+	applyWait   = 2 * time.Minute  // one object to be applied
+	runWait     = 30 * time.Minute // a Run started with --run to end
 	pollEvery   = 2 * time.Second
 )
 
@@ -63,11 +64,21 @@ the console with your kubeconfig, or with --local the cluster of runnel up.
   runnel recipe show NAME [--yaml | -o json]
   runnel recipe save NAME [--dir DIR]
   runnel recipe apply NAME|DIR --project P --env E [--create] [--install-rills]
+      [--set NODE.FIELD=VALUE]... [--run [--param KEY=VALUE]...]
       [--start-schedule] [--dry-run]
 
 The hosts, buckets, tables and credential names in a recipe are examples.
 To use your own: save the recipe, change the files, and apply the folder
-(a DIR is an argument with a slash in it, as ./api-to-postgres).
+(a DIR is an argument with a slash in it, as ./api-to-postgres). For a few
+values --set is enough: --set write.host=db.internal sets host in the config
+of the node write, and --set fetch.params.limit=50 a field below. A VALUE
+that reads as JSON (a number, true, [1,2], "50") is that value, anything
+else is text.
+
+--run starts a Run once everything is applied and waits until it has ended;
+the exit code is 1 when it did not succeed. It starts nothing while the
+pipeline is not valid or a Credential is missing. The Run gets the recipe's
+params.json, with each --param over it.
 
 apply writes the recipe's Pipeline, then its Queue, Schedule and Notifier
 when it has them, and says what the pipeline still needs from you: the
@@ -95,7 +106,15 @@ type options struct {
 	output                string
 	yaml, create, rills   bool
 	startSchedule, dryRun bool
+	run                   bool
+	sets, params          stringList
 }
+
+// stringList is a repeatable flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func flags(o *options) *flag.FlagSet {
 	fs := flag.NewFlagSet("runnel recipe", flag.ContinueOnError)
@@ -110,6 +129,9 @@ func flags(o *options) *flag.FlagSet {
 	fs.BoolVar(&o.create, "create", false, "apply: make the project and the environment when they are missing")
 	fs.BoolVar(&o.rills, "install-rills", false, "apply: install the rills that are missing, from the starter registry")
 	fs.BoolVar(&o.startSchedule, "start-schedule", false, "apply: apply the Schedule as written, not suspended")
+	fs.Var(&o.sets, "set", "apply: NODE.FIELD=VALUE, a value in a node's config; may be repeated")
+	fs.BoolVar(&o.run, "run", false, "apply: start a Run and wait until it has ended")
+	fs.Var(&o.params, "param", "apply --run: KEY=VALUE, a param of the Run; may be repeated")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "apply: print the objects and change nothing")
 	return fs
 }
@@ -234,7 +256,20 @@ func run(ctx context.Context, args []string, conn connectFunc, stdout, stderr io
 	if err != nil {
 		return err
 	}
+	if err := applySets(objs, o.sets); err != nil {
+		return err
+	}
+	if len(o.params) > 0 && !o.run {
+		return usagef("--param is for --run")
+	}
+	runParams, err := paramsOf(r.Params, o.params)
+	if err != nil {
+		return err
+	}
 	if o.dryRun {
+		if o.run {
+			return usagef("--dry-run starts no Run: leave --run out")
+		}
 		return printObjects(objs, stdout)
 	}
 	if o.project == "" || o.env == "" {
@@ -245,7 +280,7 @@ func run(ctx context.Context, args []string, conn connectFunc, stdout, stderr io
 		return err
 	}
 	defer stop()
-	return apply(ctx, c, r, objs, &o, stdout)
+	return apply(ctx, c, r, objs, runParams, &o, stdout)
 }
 
 // named is the built-in recipe of that name.
@@ -446,7 +481,105 @@ func needs(objs []object) (creds, secrets []string) {
 	return creds, secrets
 }
 
-func apply(ctx context.Context, c *Client, r recipes.Recipe, objs []object, o *options, stdout io.Writer) error {
+// applySets writes each NODE.FIELD=VALUE of --set into the config of that
+// node of the Pipeline.
+func applySets(objs []object, sets []string) error {
+	if len(sets) == 0 {
+		return nil
+	}
+	var nodes []any
+	for _, o := range objs {
+		if o.Kind == "Pipeline" {
+			spec, _ := o.JSON["spec"].(map[string]any)
+			nodes, _ = spec["nodes"].([]any)
+		}
+	}
+	for _, set := range sets {
+		key, value, ok := strings.Cut(set, "=")
+		id, path, dot := strings.Cut(key, ".")
+		if !ok || !dot || id == "" || path == "" {
+			return usagef("--set %q: write NODE.FIELD=VALUE, as write.host=db.internal", set)
+		}
+		var node map[string]any
+		var ids []string
+		for _, n := range nodes {
+			m, _ := n.(map[string]any)
+			nid, _ := m["id"].(string)
+			ids = append(ids, nid)
+			if nid == id {
+				node = m
+			}
+		}
+		if node == nil {
+			return usagef("--set %q: no node %q; the nodes are %s", set, id, strings.Join(ids, ", "))
+		}
+		at, _ := node["config"].(map[string]any)
+		if at == nil {
+			at = map[string]any{}
+			node["config"] = at
+		}
+		fields := strings.Split(path, ".")
+		for i, f := range fields[:len(fields)-1] {
+			if f == "" {
+				return usagef("--set %q: an empty field name", set)
+			}
+			next, isMap := at[f].(map[string]any)
+			if _, there := at[f]; there && !isMap {
+				return usagef("--set %q: %s of node %s is not an object", set, strings.Join(fields[:i+1], "."), id)
+			}
+			if next == nil {
+				next = map[string]any{}
+				at[f] = next
+			}
+			at = next
+		}
+		last := fields[len(fields)-1]
+		if last == "" {
+			return usagef("--set %q: an empty field name", set)
+		}
+		at[last] = valueOf(value)
+	}
+	return nil
+}
+
+// valueOf is a flag's VALUE: the JSON value it reads as, else its text.
+func valueOf(s string) any {
+	var v any
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	if dec.Decode(&v) == nil && !dec.More() {
+		if _, err := dec.Token(); err == io.EOF {
+			return v
+		}
+	}
+	return s
+}
+
+// paramsOf are the params a Run is started with: the recipe's params.json
+// with each KEY=VALUE of --param over it; nil when there are none.
+func paramsOf(recipe json.RawMessage, sets []string) (map[string]any, error) {
+	out := map[string]any{}
+	if len(recipe) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(recipe))
+		dec.UseNumber()
+		if err := dec.Decode(&out); err != nil {
+			return nil, fmt.Errorf("params.json: %w", err)
+		}
+	}
+	for _, set := range sets {
+		key, value, ok := strings.Cut(set, "=")
+		if !ok || key == "" {
+			return nil, usagef("--param %q: write KEY=VALUE", set)
+		}
+		out[key] = valueOf(value)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func apply(ctx context.Context, c *Client, r recipes.Recipe, objs []object, runParams map[string]any, o *options, stdout io.Writer) error {
 	envPath := "/api/envs/" + url.PathEscape(o.project) + "/" + url.PathEscape(o.env)
 	if err := ensureEnv(ctx, c, envPath, o, stdout); err != nil {
 		return err
@@ -467,7 +600,9 @@ func apply(ctx context.Context, c *Client, r recipes.Recipe, objs []object, o *o
 			skipped = append(skipped, obj)
 			continue
 		}
-		res, err := put(ctx, c, envPath, obj)
+		// A Run is started only on the operator's word that the pipeline
+		// is valid, so --run waits for it.
+		res, err := put(ctx, c, envPath, obj, o.run && obj.Kind == "Pipeline")
 		if err != nil {
 			return err
 		}
@@ -500,10 +635,111 @@ func apply(ctx context.Context, c *Client, r recipes.Recipe, objs []object, o *o
 	if o.cluster.Local {
 		where = " --local"
 	}
-	fmt.Fprintf(stdout, "Start a Run in the console (runnel console%s) or let your agent do it (runnel mcp%s).\n", where, where)
+	if o.run {
+		switch {
+		case len(missingCreds) > 0:
+			return fmt.Errorf("no Run is started: make the Credential %s first", strings.Join(missingCreds, ", "))
+		case invalid != "":
+			return errors.New("no Run is started: the pipeline is not valid")
+		}
+		return startRun(ctx, c, envPath, objs[0].Name, runParams, o, where, stdout)
+	}
+	fmt.Fprintf(stdout, "Start a Run with --run, in the console (runnel console%s) or let your agent do it (runnel mcp%s).\n", where, where)
 	if len(r.Params) > 0 {
 		fmt.Fprintf(stdout, "Params to start it with: %s\n", compact(r.Params))
 	}
+	return nil
+}
+
+// startRun starts a Run of the pipeline and waits until it has ended; a
+// Run that did not succeed is an error.
+func startRun(ctx context.Context, c *Client, envPath, pipeline string, runParams map[string]any, o *options, where string, stdout io.Writer) error {
+	body := map[string]any{"pipeline": pipeline}
+	if runParams != nil {
+		body["params"] = runParams
+	}
+	code, answer, err := c.call(ctx, http.MethodPost, envPath+"/runs", body)
+	if err != nil {
+		return err
+	}
+	var started struct {
+		Name string `json:"name"`
+	}
+	if code != http.StatusCreated || json.Unmarshal(answer, &started) != nil || started.Name == "" {
+		return fmt.Errorf("starting a Run: %s", apiMessage(code, answer))
+	}
+	fmt.Fprintf(stdout, "Run %s started\n", started.Name)
+	type node struct {
+		ID    string `json:"id"`
+		Phase string `json:"phase"`
+		Ports []struct {
+			Bytes int64 `json:"bytes"`
+		} `json:"ports"`
+	}
+	var run struct {
+		Phase     string `json:"phase"`
+		Message   string `json:"message"`
+		CreatedAt string `json:"createdAt"`
+		StartedAt string `json:"startedAt"`
+		EndedAt   string `json:"endedAt"`
+		Nodes     []node `json:"nodes"`
+	}
+	said := ""
+	runPath := envPath + "/runs/" + url.PathEscape(started.Name)
+	err = waitFor(ctx, runWait, "run "+started.Name+" to end", func() (bool, string, error) {
+		code, answer, err := c.call(ctx, http.MethodGet, runPath, nil)
+		if err != nil {
+			return false, "", err
+		}
+		if code != http.StatusOK {
+			return false, apiMessage(code, answer), nil
+		}
+		if err := json.Unmarshal(answer, &run); err != nil {
+			return false, "", fmt.Errorf("the console's answer: %w", err)
+		}
+		ended := run.Phase == "succeeded" || run.Phase == "failed" || run.Phase == "cancelled"
+		if line := strings.TrimSpace(run.Phase + " " + run.Message); line != said && !ended {
+			said = line
+			fmt.Fprintf(stdout, "Run %s: %s\n", started.Name, line)
+		}
+		return ended, run.Phase + " " + run.Message, nil
+	})
+	at := fmt.Sprintf("%s --project %s --env %s%s", started.Name, o.project, o.env, where)
+	if err != nil {
+		return fmt.Errorf("%w; it may still be going: runnel runs get %s", err, at)
+	}
+	took := ""
+	from := run.StartedAt
+	if from == "" {
+		from = run.CreatedAt
+	}
+	if s, err1 := time.Parse(time.RFC3339, from); err1 == nil {
+		if e, err2 := time.Parse(time.RFC3339, run.EndedAt); err2 == nil {
+			took = " in " + e.Sub(s).Round(time.Second).String()
+		}
+	}
+	fmt.Fprintf(stdout, "Run %s %s%s\n", started.Name, run.Phase, took)
+	failed := ""
+	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	for _, n := range run.Nodes {
+		var wrote int64
+		for _, p := range n.Ports {
+			wrote += p.Bytes
+		}
+		fmt.Fprintf(tw, "  %s\t%s\twrote %s\n", n.ID, n.Phase, size(wrote))
+		if failed == "" && n.Phase == "failed" {
+			failed = n.ID
+		}
+	}
+	_ = tw.Flush()
+	if run.Phase != "succeeded" {
+		hint := ""
+		if failed != "" {
+			hint = fmt.Sprintf("; its log: runnel runs logs %s --node %s", at, failed)
+		}
+		return fmt.Errorf("run %s %s: %s%s", started.Name, run.Phase, strings.TrimSpace(run.Message), hint)
+	}
+	fmt.Fprintf(stdout, "The rows each node wrote are in the console (runnel console%s), under the Run; or: runnel runs get %s\n", where, at)
 	return nil
 }
 
@@ -635,7 +871,8 @@ type applyResult struct {
 
 // put writes one object to the environment's Bundle and waits until the
 // applier has applied it.
-func put(ctx context.Context, c *Client, envPath string, o object) (applyResult, error) {
+// With needVerdict it waits for the operator's word on a Pipeline too.
+func put(ctx context.Context, c *Client, envPath string, o object, needVerdict bool) (applyResult, error) {
 	path := fmt.Sprintf("%s/bundle/%s/%s?wait=%d", envPath, strings.ToLower(o.Kind), url.PathEscape(o.Name), applyWaitSecs)
 	var res applyResult
 	err := waitFor(ctx, applyWait, fmt.Sprintf("the %s %s to be applied", o.Kind, o.Name), func() (bool, string, error) {
@@ -652,6 +889,9 @@ func put(ctx context.Context, c *Client, envPath string, o object) (applyResult,
 		res = applyResult{}
 		if err := json.Unmarshal(body, &res); err != nil {
 			return false, "", fmt.Errorf("the console's answer: %w", err)
+		}
+		if res.Applied && needVerdict && res.Valid == nil {
+			return false, "applied; the operator has not said yet whether it is valid", nil
 		}
 		return res.Applied, res.Message, nil
 	})
@@ -786,6 +1026,19 @@ func apiMessage(code int, body []byte) string {
 		return fmt.Sprintf("%s (HTTP %d)", e.Error, code)
 	}
 	return fmt.Sprintf("HTTP %d", code)
+}
+
+// size is a count of bytes as a person reads it.
+func size(n int64) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	f, i := float64(n), 0
+	for f >= 1024 && i < len(units)-1 {
+		f, i = f/1024, i+1
+	}
+	if i == 0 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f %s", f, units[i])
 }
 
 func writeJSON(w io.Writer, v any) error {

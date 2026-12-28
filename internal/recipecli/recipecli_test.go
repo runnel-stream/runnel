@@ -31,6 +31,11 @@ type console struct {
 	invalid   string // the operator's message for a Pipeline, "" for valid
 	calls     []string
 	puts      map[string]map[string]any // kind/name -> the object written
+	verdictAt int                       // the PUT of a Pipeline that first carries the operator's verdict
+	pipePuts  int
+	started   []map[string]any // the bodies of POST …/runs
+	runPhases []string         // what each GET of the run answers; the last one stays
+	runLooks  int
 }
 
 func newConsole(t *testing.T) (*console, connectFunc) {
@@ -96,9 +101,33 @@ func newConsole(t *testing.T) (*console, connectFunc) {
 		c.puts[r.PathValue("kind")+"/"+r.PathValue("name")] = obj
 		res := map[string]any{"applied": true, "message": ""}
 		if r.PathValue("kind") == "pipeline" {
-			res["valid"], res["validMessage"] = c.invalid == "", c.invalid
+			c.pipePuts++
+			if c.pipePuts >= c.verdictAt {
+				res["valid"], res["validMessage"] = c.invalid == "", c.invalid
+			}
 		}
 		answer(w, 200, res)
+	})
+	mux.HandleFunc("POST /api/envs/{p}/{e}/runs", func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		c.started = append(c.started, b)
+		answer(w, 201, map[string]string{"name": "first-pipeline-abc12"})
+	})
+	mux.HandleFunc("GET /api/envs/{p}/{e}/runs/{run}", func(w http.ResponseWriter, _ *http.Request) {
+		phase := c.runPhases[min(c.runLooks, len(c.runPhases)-1)]
+		c.runLooks++
+		// As the console answers GET …/runs/{run}: the run history's view.
+		run := map[string]any{"phase": phase, "createdAt": "2026-12-28T09:59:58Z", "startedAt": "2026-12-28T10:00:00Z", "nodes": []map[string]any{
+			{"id": "orders", "phase": "succeeded", "ports": []map[string]any{{"name": "output", "bytes": 97173}}},
+			{"id": "mark", "phase": phase, "ports": []map[string]any{}}}}
+		if phase == "failed" {
+			run["message"] = "node mark failed"
+		}
+		if phase == "succeeded" || phase == "failed" {
+			run["endedAt"] = "2026-12-28T10:00:41Z"
+		}
+		answer(w, 200, run)
 	})
 	mux.HandleFunc("GET /api/credentials", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -376,4 +405,118 @@ func TestUsage(t *testing.T) {
 	code, out, _ := do(t, noConsole(t), "--help")
 	require.Equal(t, exitOK, code)
 	require.Contains(t, out, "runnel recipe apply")
+}
+
+func readyFor(t *testing.T, c *console, name string) {
+	t.Helper()
+	c.envExists, c.envReady = true, true
+	for _, r := range mustRecipe(t, name).Rills {
+		c.rills[r] = true
+	}
+}
+
+func TestRunStartsARunAndWaitsForItsEnd(t *testing.T) {
+	fast(t)
+	c, conn := newConsole(t)
+	readyFor(t, c, "first-pipeline")
+	c.verdictAt = 3 // the operator's word comes late: --run waits for it
+	c.runPhases = []string{"pending", "running", "running", "succeeded"}
+	code, out, errOut := do(t, conn, "apply", "first-pipeline", "--project", "demo", "--env", "dev", "--local", "--run")
+	require.Equal(t, exitOK, code, errOut)
+	require.Equal(t, 3, c.pipePuts)
+	require.Equal(t, []map[string]any{{"pipeline": "first-pipeline"}}, c.started)
+	require.Contains(t, out, "Run first-pipeline-abc12 started\n")
+	require.Contains(t, out, "Run first-pipeline-abc12: pending\n")
+	require.Equal(t, 1, strings.Count(out, "Run first-pipeline-abc12: running\n"), "a phase is said once")
+	require.Contains(t, out, "Run first-pipeline-abc12 succeeded in 41s\n")
+	require.Contains(t, out, "  orders  succeeded  wrote 94.9 KiB\n")
+	require.Contains(t, out, "  mark    succeeded  wrote 0 B\n")
+	require.Contains(t, out, "runnel runs get first-pipeline-abc12 --project demo --env dev --local")
+	require.NotContains(t, out, "Start a Run")
+}
+
+func TestRunThatFailsIsAnError(t *testing.T) {
+	fast(t)
+	c, conn := newConsole(t)
+	readyFor(t, c, "first-pipeline")
+	c.runPhases = []string{"running", "failed"}
+	code, out, errOut := do(t, conn, "apply", "first-pipeline", "--project", "demo", "--env", "dev", "--run")
+	require.Equal(t, exitFailed, code)
+	require.Contains(t, out, "Run first-pipeline-abc12 failed in 41s\n")
+	require.Contains(t, errOut, "run first-pipeline-abc12 failed: node mark failed")
+	require.Contains(t, errOut, "runnel runs logs first-pipeline-abc12 --project demo --env dev --node mark")
+}
+
+func TestRunStartsNothingWhileSomethingIsMissing(t *testing.T) {
+	fast(t)
+	c, conn := newConsole(t)
+	readyFor(t, c, "api-to-postgres")
+	code, out, errOut := do(t, conn, "apply", "api-to-postgres", "--project", "shop", "--env", "dev", "--run")
+	require.Equal(t, exitFailed, code)
+	require.Contains(t, out, "Pipeline api-to-postgres applied")
+	require.Contains(t, errOut, "no Run is started: make the Credential orders-api, shop-db first")
+	require.Empty(t, c.started)
+
+	c.creds = `[{"name":"orders-api","projects":["*"]},{"name":"shop-db","projects":["shop"]}]`
+	c.invalid = "node write: no such table"
+	code, _, errOut = do(t, conn, "apply", "api-to-postgres", "--project", "shop", "--env", "dev", "--run")
+	require.Equal(t, exitFailed, code)
+	require.Contains(t, errOut, "no Run is started: the pipeline is not valid")
+	require.Empty(t, c.started)
+}
+
+func TestRunGetsTheRecipesParamsWithParamOverThem(t *testing.T) {
+	fast(t)
+	c, conn := newConsole(t)
+	readyFor(t, c, "postgres-to-bigquery")
+	c.creds = `[{"name":"shop-db","projects":["*"]},{"name":"warehouse","projects":["*"]}]`
+	c.runPhases = []string{"succeeded"}
+	code, _, errOut := do(t, conn, "apply", "postgres-to-bigquery", "--project", "shop", "--env", "dev", "--run",
+		"--param", "day=2027-01-02", "--param", "n=3")
+	require.Equal(t, exitOK, code, errOut)
+	require.Equal(t, []map[string]any{{"pipeline": "postgres-to-bigquery", "params": map[string]any{"day": "2027-01-02", "n": 3.0}}}, c.started)
+}
+
+func TestSetWritesIntoANodesConfig(t *testing.T) {
+	code, out, errOut := do(t, noConsole(t), "apply", "api-to-postgres", "--dry-run",
+		"--set", "write.host=db.internal", "--set", "fetch.params.limit=50", "--set", `fetch.params.since="2026"`,
+		"--set", "write.keyColumns=[\"id\",\"day\"]", "--set", "fetch.url=https://orders.internal/v1?a=b", "--set", "split.strict=true")
+	require.Equal(t, exitOK, code, errOut)
+	var objs []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &objs))
+	cfg := map[string]map[string]any{}
+	for _, n := range objs[0]["spec"].(map[string]any)["nodes"].([]any) {
+		node := n.(map[string]any)
+		cfg[node["id"].(string)], _ = node["config"].(map[string]any)
+	}
+	require.Equal(t, "db.internal", cfg["write"]["host"])
+	require.Equal(t, "shop", cfg["write"]["database"], "the rest of the config stays")
+	require.Equal(t, []any{"id", "day"}, cfg["write"]["keyColumns"])
+	require.Equal(t, map[string]any{"limit": 50.0, "since": "2026"}, cfg["fetch"]["params"])
+	require.Equal(t, "https://orders.internal/v1?a=b", cfg["fetch"]["url"])
+	require.Equal(t, true, cfg["split"]["strict"])
+
+	for args, want := range map[string]string{
+		"nohost=1":          "write NODE.FIELD=VALUE",
+		"write.host":        "write NODE.FIELD=VALUE",
+		"nope.host=x":       `no node "nope"; the nodes are start, fetch, split, pick, write`,
+		"write.host.port=1": "host of node write is not an object",
+		"write..x=1":        "an empty field name",
+	} {
+		code, _, errOut := do(t, noConsole(t), "apply", "api-to-postgres", "--dry-run", "--set", args)
+		require.Equal(t, exitUsage, code, args)
+		require.Contains(t, errOut, want, args)
+	}
+}
+
+func TestRunFlagsThatDoNotGoTogether(t *testing.T) {
+	code, _, errOut := do(t, noConsole(t), "apply", "first-pipeline", "--project", "p", "--env", "e", "--param", "a=b")
+	require.Equal(t, exitUsage, code)
+	require.Contains(t, errOut, "--param is for --run")
+	code, _, errOut = do(t, noConsole(t), "apply", "first-pipeline", "--dry-run", "--run")
+	require.Equal(t, exitUsage, code)
+	require.Contains(t, errOut, "--dry-run starts no Run")
+	code, _, errOut = do(t, noConsole(t), "apply", "first-pipeline", "--dry-run", "--run", "--param", "a")
+	require.Equal(t, exitUsage, code)
+	require.Contains(t, errOut, "write KEY=VALUE")
 }

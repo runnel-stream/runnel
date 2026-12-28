@@ -29,6 +29,13 @@ You need Docker, with 4 GB of memory or more given to it.
     runnel up
     runnel console --local
 
+Then run a first pipeline, which needs no credential:
+
+    runnel recipe apply first-pipeline --local --project demo --env dev --create --install-rills --run
+
+[docs/guide/first-pipeline.md](docs/guide/first-pipeline.md) goes through
+it step by step.
+
 `runnel up` creates a one-node kind cluster in Docker and installs Runnel
 into it from the public images of the same release. `runnel mcp --local`
 connects an agent to it, and `runnel down` stops it and keeps the data. See
@@ -39,7 +46,7 @@ Without Homebrew, take the binary for your platform from the
 [releases](https://github.com/runnel-stream/runnel/releases), or build it:
 
     go build -o bin/runnel ./cmd/runnel
-    bin/runnel up --tag 0.3.1
+    bin/runnel up --tag 0.3.2
 
 A binary built from source has no release version, so it needs `--tag` to
 say which images to install.
@@ -51,6 +58,10 @@ a GCS or S3-compatible bucket. See [deploy/README.md](deploy/README.md) and
 [docs/guide/operations.md](docs/guide/operations.md).
 
 ## Documentation
+
+Start with [your first pipeline](docs/guide/first-pipeline.md),
+[connect your agent](docs/guide/connect-agent.md) and
+[the recipe command](docs/guide/recipes.md).
 
 The guides are in [`docs/guide/`](docs/guide/): agents, the console,
 credentials, queues, schedules, alerts, run history, cost, parallel nodes,

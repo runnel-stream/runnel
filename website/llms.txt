@@ -12,6 +12,7 @@
 - The source is public under the Apache License 2.0: https://github.com/runnel-stream/runnel
 - `brew install runnel-stream/tap/runnel` installs the `runnel` command-line tool (macOS and Linux, Intel and ARM).
 - `runnel up` needs only Docker: it creates a small local cluster on the machine and installs Runnel into it. `runnel down` stops it and keeps the data.
+- `runnel recipe apply first-pipeline --local --project demo --env dev --create --install-rills --run` then applies a ready-made pipeline that needs no credential, starts a Run and waits for its end. `runnel recipe list` prints the other recipes; `--set NODE.FIELD=VALUE` puts the user's own hosts and names in.
 - `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible.
 
 ## Agent-first
@@ -33,12 +34,17 @@
 - [Your data](/security): where data and credentials live
 - [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL and MySQL, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS
 - [Recipes](/recipes): whole pipelines to start from, each with its YAML, the credentials it needs, what to change and its limits
+- [Recipe: first-pipeline](/recipes/first-pipeline): generated orders filtered and written as CSV, with no credential and no server; one command applies and runs it
 - [Recipe: api-to-postgres](/recipes/api-to-postgres): an HTTP API's JSON list upserted into PostgreSQL every hour
 - [Recipe: postgres-to-bigquery](/recipes/postgres-to-bigquery): yesterday's rows of a PostgreSQL table loaded into BigQuery every night
 - [Recipe: kafka-to-elasticsearch](/recipes/kafka-to-elasticsearch): new Kafka messages indexed into Elasticsearch or OpenSearch every five minutes
 - [Recipe: s3-csv-to-postgres](/recipes/s3-csv-to-postgres): CSV files under an S3 prefix upserted into PostgreSQL
 - [Recipe: dbt-then-slack](/recipes/dbt-then-slack): a dbt build every morning, its outcome in Slack, an alert when it fails
 - [Recipe: queue-pytorch-inference](/recipes/queue-pytorch-inference): files scored by a PyTorch model, one run per queue item
+- [Docs](/docs): where to start, and links to the reference guides
+- [Your first pipeline](/docs/first-pipeline): from an empty machine with Docker to a finished Run in three commands
+- [Connect your agent](/docs/connect-agent): adding `runnel mcp` to Claude Code or any MCP client, and what to ask it first
+- [The recipe command](/docs/recipes): `runnel recipe list`, `save` and `apply`, with `--set`, `--run` and `--param`
 - [Compare](/compare): where Runnel is built differently from other pipeline tools, and where they are the better choice
 - [Runnel vs Apache Airflow](/compare/airflow): containers and streams instead of Python DAGs; Airflow has far more integrations, backfills and managed offerings
 - [Runnel vs Dagster](/compare/dagster): Dagster models data assets with lineage in Python; Runnel streams records between plain containers
