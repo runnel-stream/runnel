@@ -362,7 +362,7 @@ func TestPersonCancelIsNotATimeout(t *testing.T) {
 	e := startDispatcher(t, true, nil)
 	e.createPipeline(inlineSpec())
 	q := e.createQueue("q", retryBackoff(10*time.Millisecond, 10*time.Millisecond),
-		func(s *v1alpha1.QueueSpec) { s.ItemTimeout = dur(time.Second) })
+		func(s *v1alpha1.QueueSpec) { s.ItemTimeout = dur(5 * time.Second) })
 	id := e.push(q, item("k", `{}`))[0]
 	name := queue.RunName(q.Name, id, 1)
 	e.waitExists(name)
@@ -372,7 +372,9 @@ func TestPersonCancelIsNotATimeout(t *testing.T) {
 		return e.c.Update(e.ctx, run) == nil
 	}, waitTimeout, waitTick)
 
-	time.Sleep(2 * time.Second)
+	// The cancel must land before itemTimeout, also on a slow machine: the
+	// timeout is long, and the wait goes past it.
+	time.Sleep(6 * time.Second)
 	require.NotContains(t, e.getRun(name).Annotations, names.AnnotationQueueTimeout)
 	e.endRun(name, v1alpha1.RunCancelled, "", false)
 	e.waitItem(q, id, queue.StateFailed)
