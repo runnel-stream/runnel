@@ -78,7 +78,12 @@ func (r *runner) produce(parent context.Context, stdin io.Reader) error {
 			return err // sofar is added there
 		}
 		if parent.Err() != nil {
-			r.log("stopped: %d messages were acknowledged", acked.Load())
+			// A refused broker ends the node with its own error, which
+			// says how far it came; only a stop from outside is "stopped".
+			var refused *refusedError
+			if !errors.As(context.Cause(parent), &refused) {
+				r.log("stopped: %d messages were acknowledged", acked.Load())
+			}
 			return err
 		}
 		return fmt.Errorf("%w%s", err, r.sofar)

@@ -8,7 +8,7 @@ What happens between writing a pipeline and a finished Run: which program does w
 - A **node** is a container. Its program reads rows on stdin and writes rows
   on stdout. It needs no SDK and does not know that Runnel exists.
 - A **rill** is a ready-made node, installed once for the whole cluster and
-  used by name, such as `sql@0.1.2`.
+  used by name, such as `sql@0.1.3`.
 - A **Run** is one execution of a Pipeline, with its params.
 - A **project** has **environments**, and an environment is one Kubernetes
   namespace. Pipelines, Queues, Schedules and Runs live in an environment.

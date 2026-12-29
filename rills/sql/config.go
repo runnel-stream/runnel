@@ -162,6 +162,12 @@ func (c *config) checkConnection() error {
 		if !settingRE.MatchString(k) {
 			return fmt.Errorf("config: connectionParams: %q is not a setting's name", k)
 		}
+		// These are not session settings but who connects, to what and in
+		// which protocol: that is the config's, or the dsn's, to say.
+		switch strings.ToLower(k) {
+		case "user", "database", "dbname", "replication":
+			return fmt.Errorf("config: connectionParams.%s: not a session setting; who connects and to which database is set by host, database and user, or by the credential's dsn", k)
+		}
 		if c.Driver == driverMySQL && strings.ContainsAny(v, "\\\x00") {
 			return fmt.Errorf("config: connectionParams.%s: a value may not hold a backslash", k)
 		}

@@ -132,12 +132,12 @@ func TestRecipes(t *testing.T) {
 		require.True(t, ok, name)
 		r.install(ctx, rec.Rills...)
 	}
-	r.install(ctx, "sql@0.1.2", "kafka@0.1.2", "elasticsearch@0.1.1") // the checks' own nodes
+	r.install(ctx, "sql@0.1.3", "kafka@0.1.3", "elasticsearch@0.1.1") // the checks' own nodes
 
 	db := obj{"driver": "postgres", "credential": "shop-db", "host": pgHost, "database": "shop", "user": "postgres", "tls": "disable"}
 	query := func(name, sql string) []obj {
 		r.apply(ctx, chain(name,
-			obj{"id": "q", "rill": "sql@0.1.2", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query", "query": sql})}))
+			obj{"id": "q", "rill": "sql@0.1.3", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query", "query": sql})}))
 		return r.rows(ctx, r.run(ctx, name, nil), "q")
 	}
 	query("make-orders", `CREATE TABLE orders (id bigint PRIMARY KEY, customer text, total numeric(12,2), status text, updated_at timestamptz, created_at timestamptz)`)
@@ -239,7 +239,7 @@ func TestRecipes(t *testing.T) {
 		r.apply(ctx, obj{"apiVersion": "runnel.stream/v1alpha1", "kind": "Pipeline", "metadata": obj{"name": "produce"}, "spec": obj{
 			"nodes": []any{
 				obj{"id": "rows", "rill": "inline@0.1.1", "config": obj{"value": strings.Join(msgs, "\n")}},
-				obj{"id": "send", "rill": "kafka@0.1.2", "config": obj{"mode": "produce", "brokers": []string{kafkaAddr}, "topic": "orders", "keyField": "key", "valueField": "value"}},
+				obj{"id": "send", "rill": "kafka@0.1.3", "config": obj{"mode": "produce", "brokers": []string{kafkaAddr}, "topic": "orders", "keyField": "key", "valueField": "value"}},
 				obj{"id": "end", "rill": "devnull@0.1.0"}},
 			"edges": []any{obj{"from": "rows", "to": "send"}, obj{"from": "send", "to": "end"}}}})
 		r.run(ctx, "produce", nil)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"runnel.stream/runnel/rills/internal/rilltest"
@@ -296,5 +297,28 @@ func TestPinnedTLSChecksTheBroker(t *testing.T) {
 		creds(t, map[string]string{"username": pinUser, "password": pinPass, "brokers": silent}), "1\n").fails(t, "connectTimeoutMs")
 	if d := time.Since(begin); d > 5*time.Second {
 		t.Errorf("it took %v", d)
+	}
+}
+
+// A broker refused while messages are sent ends the node with the refusal's
+// own error: the log does not call it a stop, as it does one from outside.
+func TestRefusalWhileProducingIsNoStop(t *testing.T) {
+	f := newFake(t, 1)
+	for name, cause := range map[string]error{"refused": &refusedError{credential: "box", addrs: []string{"evil.test:9092"}}, "stopped": nil} {
+		client, err := kgo.NewClient(kgo.SeedBrokers(f.c.ListenAddrs()...))
+		must(t, err)
+		var log strings.Builder
+		r := &runner{cfg: &config{Topic: "events"}, stall: time.Minute, client: client,
+			log: func(format string, a ...any) { fmt.Fprintf(&log, format+"\n", a...) }}
+		ctx, end := context.WithCancelCause(context.Background())
+		end(cause)
+		err = r.produce(ctx, strings.NewReader("1\n"))
+		client.Close()
+		if err == nil {
+			t.Fatalf("%s: no error", name)
+		}
+		if said := strings.Contains(log.String(), "stopped:"); said != (cause == nil) {
+			t.Errorf("%s: the log: %q", name, log.String())
+		}
 	}
 }

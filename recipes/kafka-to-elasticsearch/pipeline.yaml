@@ -9,7 +9,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: read
-      rill: kafka@0.1.2
+      rill: kafka@0.1.3
       credentials: {static: kafka}
       config:
         mode: consume
