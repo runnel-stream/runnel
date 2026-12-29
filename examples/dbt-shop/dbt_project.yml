@@ -1,0 +1,21 @@
+# A small dbt project for the recipe dbt-then-slack: three orders' worth of
+# seed data, a view over it and a table of revenue per day, with tests.
+name: shop
+version: "1.0.0"
+config-version: 2
+profile: shop # the dbt rill writes its own profile and tells dbt to use it
+
+model-paths: [models]
+seed-paths: [seeds]
+
+models:
+  shop:
+    +tags: [daily]
+seeds:
+  shop:
+    +tags: [daily]
+    raw_orders:
+      +column_types:
+        id: bigint
+        total: numeric(12,2)
+        created_at: timestamp

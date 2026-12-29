@@ -21,8 +21,11 @@ Builds a dbt project on PostgreSQL every morning, posts the outcome to Slack, an
 
 ## What to change
 
-- `models`: `project.git`, the `target`, and `command`, `select` as you
-  would give them to dbt. For BigQuery, see the `dbt` rill's docs: the
+- `models`: the `target`, and `command`, `select` as you would give them
+  to dbt. `project.git` is a small example project,
+  [`examples/dbt-shop`](../../examples/dbt-shop/) (a seed, two models and
+  six tests): it runs as it is on any PostgreSQL; put your own repository
+  there. For BigQuery, see the `dbt` rill's docs: the
   target changes and the credential is a `gcp` one.
 - `tell`: `channel`, and `text`. It reads `{{count}}`, and any field of
   the first and last result, such as `{{last.name}}`.
@@ -46,6 +49,10 @@ start pulls a large image, which can take minutes. `run_samples` on
 
 ## Tested
 
-**Not run end to end yet.** A test checks the Pipeline against the config
-schemas of its rills, which finds a wrong field or value. The `dbt` and
-`slack` rills are each tested on their own.
+The Pipeline is run end to end in a local cluster (`test/localup`), without
+its Slack node: the example project is fetched from GitHub and built twice
+by dbt on a real PostgreSQL, and the rows `tell` would read and the table
+dbt made are read back. **The `tell` node and the Notifier are not part of
+that run**: there is no Slack to post to. The `slack` rill is tested on its
+own, and a test checks the whole Pipeline against the config schemas of its
+rills.

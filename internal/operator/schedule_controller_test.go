@@ -740,7 +740,8 @@ func TestScheduleRunNameTaken(t *testing.T) {
 	require.Contains(t, scheduleReady(got).Message, foreign.Name)
 	require.Nil(t, got.Status.LastScheduleTime)
 	require.Nil(t, got.Status.NextScheduleTime)
-	require.Positive(t, e.eventCount("Warning RunNameTaken"))
+	// The Warning follows the status write just seen.
+	require.Eventually(t, func() bool { return e.eventCount("Warning RunNameTaken") > 0 }, waitTimeout, waitTick)
 	time.Sleep(300 * time.Millisecond)
 	still := e.getRun(foreign.Name)
 	require.Equal(t, foreign.Labels, still.Labels)

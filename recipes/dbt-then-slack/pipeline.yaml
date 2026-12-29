@@ -1,5 +1,6 @@
-# Builds a dbt project on PostgreSQL and posts the outcome to Slack. See
-# README.md for what to change.
+# Builds a dbt project on PostgreSQL and posts the outcome to Slack. The
+# project is the small example in this repository; see README.md for what
+# to change.
 apiVersion: runnel.stream/v1alpha1
 kind: Pipeline
 metadata: {name: dbt-then-slack}
@@ -16,7 +17,7 @@ spec:
       credentials: {static: warehouse}
       config:
         project:
-          git: {url: "https://github.com/example/shop.git", ref: main, subdir: dbt}
+          git: {url: "https://github.com/runnel-stream/runnel.git", ref: main, subdir: examples/dbt-shop}
         credential: warehouse
         target:
           type: postgres

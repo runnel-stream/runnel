@@ -41,6 +41,11 @@ const (
 	serversWait = 12 * time.Minute // Elasticsearch's image is large
 	// recipeRunWait is one Run with the first pull of its rills' images.
 	recipeRunWait = 6 * time.Minute
+	// dbtRunWait is the same for dbt, whose image has Python and dbt in it.
+	dbtRunWait = 15 * time.Minute
+	// dbtRefEnv names the branch, tag or commit of the public repository
+	// whose examples/dbt-shop the dbt recipe builds; default main.
+	dbtRefEnv = "RUNNEL_LOCALUP_DBT_REF"
 
 	pgHost     = "pg." + servers + ".svc"
 	kafkaAddr  = "broker." + servers + ".svc:9092"
@@ -60,7 +65,8 @@ type obj = map[string]any
 // TestRecipes runs the recipes that need no cloud account, as they are in
 // recipes/ but for the servers' addresses, against a PostgreSQL, a Kafka, an
 // Elasticsearch and an HTTP server in the local cluster, and reads back what
-// they wrote. TLS and logins are off: the servers here have none.
+// they wrote. TLS and logins are off: the servers here have none. The dbt
+// recipe fetches its project from the public repository on GitHub.
 //
 //	RUNNEL_LOCALUP_TAG=0.2.0 go test -tags localup ./test/localup/ -run TestRecipes -count=1 -v -timeout 45m
 func TestRecipes(t *testing.T) {
@@ -113,9 +119,15 @@ func TestRecipes(t *testing.T) {
 		"--project", recipeProject, "--from-file", "password=" + pwFile,
 		"--from-file", "hosts=" + hostsFile, "--from-file", "allowPlaintext=" + plainFile}, &out, &out)
 	require.Zero(t, code, "runnel credential create: %s", out.String())
+	// The dbt recipe's credential: the same login under the recipe's name.
+	out.Reset()
+	code = credcli.Main(ctx, []string{"create", "warehouse", "--local", "--kind", "static", "--source", "static",
+		"--project", recipeProject, "--from-file", "password=" + pwFile,
+		"--from-file", "hosts=" + hostsFile, "--from-file", "allowPlaintext=" + plainFile}, &out, &out)
+	require.Zero(t, code, "runnel credential create: %s", out.String())
 
 	r := &recipeRun{t: t, c: c}
-	for _, name := range []string{"api-to-postgres", "kafka-to-elasticsearch", "s3-csv-to-postgres"} {
+	for _, name := range []string{"api-to-postgres", "kafka-to-elasticsearch", "s3-csv-to-postgres", "dbt-then-slack"} {
 		rec, ok := recipes.Get(name)
 		require.True(t, ok, name)
 		r.install(ctx, rec.Rills...)
@@ -278,6 +290,45 @@ func TestRecipes(t *testing.T) {
 		slices.Sort(got)
 		require.Equal(t, ids, got, "the documents' _ids are the messages' places in the topic")
 	})
+
+	t.Run("dbt-then-slack", func(t *testing.T) {
+		// The recipe's own project, examples/dbt-shop of the public
+		// repository, fetched from GitHub and built by a real dbt on the
+		// PostgreSQL here. No Slack here: the node that posts is left out,
+		// and the rows it would read are checked instead.
+		p := r.recipe("dbt-then-slack")
+		models := node(t, p, "models")
+		cfg := models["config"].(obj)
+		git := cfg["project"].(obj)["git"].(obj)
+		require.Equal(t, "examples/dbt-shop", git["subdir"])
+		if ref := os.Getenv(dbtRefEnv); ref != "" {
+			git["ref"] = ref
+		}
+		target := cfg["target"].(obj)
+		target["host"], target["user"], target["sslmode"] = pgHost, "postgres", "disable"
+		spec := p["spec"].(obj)
+		spec["nodes"] = slices.DeleteFunc(spec["nodes"].([]any), func(n any) bool { return n.(obj)["id"] == "tell" })
+		spec["edges"] = []any{obj{"from": "start", "to": "models"}, obj{"from": "models", "to": "end"}}
+		r.apply(ctx, p)
+
+		results := r.rows(ctx, r.runFor(ctx, dbtRunWait, "dbt-then-slack", nil), "models")
+		require.Len(t, results, 9, "a seed, two models and six tests")
+		kinds := map[string]int{}
+		for _, row := range results {
+			kinds[row["resourceType"].(string)]++
+			require.Contains(t, []string{"success", "pass"}, row["status"], "%v", row)
+			require.NotEmpty(t, row["name"], "the summary's text reads last.name") // and last.status
+		}
+		require.Equal(t, map[string]int{"seed": 1, "model": 2, "test": 6}, kinds)
+
+		r.runFor(ctx, dbtRunWait, "dbt-then-slack", nil) // a second build replaces the first
+		got := query("read-daily-revenue", `SELECT day::text AS day, orders, revenue FROM analytics.daily_revenue ORDER BY day`)
+		require.Equal(t, []obj{
+			{"day": "2026-12-26", "orders": 2.0, "revenue": "112.49"},
+			{"day": "2026-12-27", "orders": 1.0, "revenue": "40.00"},
+			{"day": "2026-12-28", "orders": 1.0, "revenue": "8.75"},
+		}, got)
+	})
 }
 
 // chain is a Pipeline of an inline node, n and a devnull node, for a node
@@ -362,6 +413,12 @@ func (r *recipeRun) apply(ctx context.Context, p obj) {
 // returns the Run's name.
 func (r *recipeRun) run(ctx context.Context, pipeline string, params obj) string {
 	r.t.Helper()
+	return r.runFor(ctx, recipeRunWait, pipeline, params)
+}
+
+// runFor is run with a wait of its own.
+func (r *recipeRun) runFor(ctx context.Context, wait time.Duration, pipeline string, params obj) string {
+	r.t.Helper()
 	body := obj{"pipeline": pipeline}
 	if params != nil {
 		body["params"] = params
@@ -371,7 +428,7 @@ func (r *recipeRun) run(ctx context.Context, pipeline string, params obj) string
 	}
 	r.c.want(ctx, http.StatusCreated, http.MethodPost, recipeEnv+"/runs", body, &started)
 	require.NotEmpty(r.t, started.Name)
-	waitFor(ctx, r.t, recipeRunWait, "run "+started.Name+" to succeed", func() (bool, string) {
+	waitFor(ctx, r.t, wait, "run "+started.Name+" to succeed", func() (bool, string) {
 		code, body := r.c.call(ctx, http.MethodGet, recipeEnv+"/runs/"+started.Name, nil)
 		var run struct {
 			Phase   string `json:"phase"`

@@ -42,6 +42,8 @@ func TestLateDeathReportGoesToTheNode(t *testing.T) {
 	r2.failWith(b2, 1, "boom 2")
 	e.eventually(func() bool { return e.exhausted() != nil }, "exhausted by r2's failure")
 	require.Equal(t, 2, e.exhausted().Failures)
+	// The node is exhausted by a failure that is still being written.
+	e.eventually(func() bool { return len(e.failures()[b.Start]) == 2 }, "r2's failure stored")
 	require.ElementsMatch(t, []batch.Execution{exec(0, 1, b.Seq), exec(2, 1, b2.Seq)}, e.failures()[b.Start])
 }
 
