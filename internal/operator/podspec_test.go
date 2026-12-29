@@ -678,6 +678,44 @@ func TestReplicaLabelIsCanonical(t *testing.T) {
 	require.Equal(t, -1, id.Slot, "a node pod has no slot")
 }
 
+// TestStaticRillEnvIsGuarded: the env of a rill's node that holds a static
+// credential cannot set the variables that change how a Go program starts,
+// by env or by envFrom; any other node keeps them.
+func TestStaticRillEnvIsGuarded(t *testing.T) {
+	user := []corev1.EnvVar{{Name: "GODEBUG", Value: "http2debug=2"}, {Name: "GOTRACEBACK", Value: "crash"},
+		{Name: "SSL_CERT_FILE", Value: "/tmp/ca.pem"}, {Name: "SSL_CERT_DIR", Value: "/tmp"}, {Name: "KEPT", Value: "yes"}}
+	static := []v1alpha1.ResolvedCredential{{Kind: "static", Credential: "shop-db"}}
+	for name, c := range map[string]struct {
+		rill    string
+		creds   []v1alpha1.ResolvedCredential
+		guarded bool
+	}{
+		"rill with a static credential": {"sql@0.1.2", static, true},
+		"rill with a cloud credential":  {"gcs-read@0.1.1", []v1alpha1.ResolvedCredential{{Kind: "gcp", Credential: "g"}}, false},
+		"rill without a credential":     {"http@0.1.2", nil, false},
+		"image with a static need":      {"", static, false},
+	} {
+		p := testPodParams()
+		p.Node.Env = append(p.Node.Env, user...)
+		p.Resolved.Rill, p.Resolved.Credentials = c.rill, c.creds
+		got := BuildPod(p).Spec.Containers[0]
+		for _, e := range user[:4] {
+			v, ok := envValue(t, got, e.Name)
+			switch {
+			case !c.guarded:
+				require.Equal(t, e.Value, v, "%s: %s", name, e.Name)
+			case e.Name == "GODEBUG" || e.Name == "GOTRACEBACK":
+				require.True(t, ok, "%s: %s is set, so that envFrom cannot", name, e.Name)
+				require.Empty(t, v, "%s: %s", name, e.Name)
+			default:
+				require.False(t, ok, "%s: %s is dropped", name, e.Name)
+			}
+		}
+		v, _ := envValue(t, got, "KEPT")
+		require.Equal(t, "yes", v, name)
+	}
+}
+
 // TestReplicaPodAnnouncesReady: RUNNEL_ANNOUNCES_READY=1 is set on a replica
 // pod only when the node's parallel block declares announcesReady, and a
 // user entry cannot set it.

@@ -1,7 +1,7 @@
 {
   "bigquery": "0.1.1",
   "csv-json": "0.1.1",
-  "dbt": "0.1.1",
+  "dbt": "0.1.2",
   "decompress": "0.1.1",
   "devnull": "0.1.0",
   "duckdb": "0.1.1",

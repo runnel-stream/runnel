@@ -63,7 +63,8 @@ config names, `hosts`, the only servers it may be sent to, and optionally
 `token` or `webhookUrl`) and `sftp` (key `password`, or `privateKey` with
 an optional `passphrase`, `hosts`, required with either, `knownHosts`,
 needed with a password, and optionally `allowInsecureHostKey`), and `dbt` (key
-`password` and optionally `ca` for PostgreSQL, `gitToken` for a private
+`password` with `hosts`, and optionally `ca`, `allowPlaintext` and
+`allowUnverifiedTLS`, for PostgreSQL; `gitToken` with `gitHosts` for a private
 repository), which takes the `gcp` credential for BigQuery and `gs://`, and
 the `aws` one for `s3://`, and `kafka` (keys `username` and `password`,
 `brokers`, required with them, the only ones they may be sent to, and `ca`, `clientCert` and

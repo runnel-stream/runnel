@@ -15,7 +15,7 @@ Builds a dbt project on PostgreSQL every morning, posts the outcome to Slack, an
 
 | Name | Kind | Keys |
 |---|---|---|
-| `warehouse` | static credential | `password` of the database user; `gitToken` for a private repository; `ca` when the server has a private certificate authority |
+| `warehouse` | static credential | `password` of the database user and `hosts`, the server it is for (`host:port`); `gitToken` and `gitHosts` (such as `github.com`) for a private repository; `ca` when the server has a private certificate authority |
 | `team-slack` | static credential | `token`, a bot token whose app is in the channel; or `webhookUrl` |
 | `data-alerts-webhook` | Secret, made in the console | `url`: a Slack incoming webhook |
 

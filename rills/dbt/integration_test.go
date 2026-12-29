@@ -45,6 +45,7 @@ func newRealDatabase(t *testing.T) realDatabase {
 	}
 	port, err := strconv.Atoi(env("PORT"))
 	must(t, err)
+	keys["hosts"], keys["allowPlaintext"] = net.JoinHostPort(env("HOST"), env("PORT")), "true"
 
 	cfg, err := pgconn.ParseConfig("sslmode=" + map[string]string{"disable": "disable", sslVerifyFull: "require"}[sslmode])
 	must(t, err)

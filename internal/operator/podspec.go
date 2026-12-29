@@ -460,9 +460,18 @@ func nodeEnv(env []corev1.EnvVar, pp PodParams) []corev1.EnvVar {
 			corev1.EnvVar{Name: names.EnvBrokerAddr, Value: pp.BrokerAddr},
 			corev1.EnvVar{Name: names.EnvCredentials, Value: credentialsEnv(creds)})
 	}
+	// A rill that is given a static credential is the installation's
+	// program holding the operator's login: the Pipeline's author must not
+	// change how it starts.
+	guarded := holdsStaticCredential(pp.Resolved)
+	if guarded {
+		for _, name := range emptyForStaticRill {
+			system = append(system, corev1.EnvVar{Name: name, Value: ""})
+		}
+	}
 	out := make([]corev1.EnvVar, 0, len(env)+len(system))
 	for _, e := range env {
-		if strings.HasPrefix(e.Name, names.EnvPrefix) {
+		if strings.HasPrefix(e.Name, names.EnvPrefix) || guarded && slices.Contains(droppedForStaticRill, e.Name) {
 			continue
 		}
 		e = *e.DeepCopy()
@@ -472,6 +481,26 @@ func nodeEnv(env []corev1.EnvVar, pp PodParams) []corev1.EnvVar {
 		out = append(out, e)
 	}
 	return append(out, system...)
+}
+
+// droppedForStaticRill are the variables a node's env may not set for a rill
+// that holds a static credential: with them the Go runtime logs what a
+// program sends (GODEBUG), dumps its memory (GOTRACEBACK), or trusts other
+// certificate authorities (SSL_CERT_FILE, SSL_CERT_DIR). The rills drop them
+// themselves at their start as well; this is the second lock.
+var droppedForStaticRill = []string{"GODEBUG", "GOTRACEBACK", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+
+// emptyForStaticRill are those of them the pod sets to nothing, which for Go
+// is the same as unset: env beats envFrom, so a ConfigMap or Secret of the
+// author's cannot set them either. The certificate variables are not among
+// them: empty, they would leave a program that is not Go without any
+// authority, and against envFrom the rill's own clean start stands.
+var emptyForStaticRill = []string{"GODEBUG", "GOTRACEBACK"}
+
+// holdsStaticCredential reports whether n is a rill's node that is given a
+// static credential.
+func holdsStaticCredential(n v1alpha1.ResolvedNode) bool {
+	return n.Rill != "" && slices.ContainsFunc(n.Credentials, func(c v1alpha1.ResolvedCredential) bool { return c.Kind == "static" })
 }
 
 // asksForGPU reports whether a container with resources res is given an

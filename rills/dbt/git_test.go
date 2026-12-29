@@ -150,7 +150,7 @@ func (s gitServer) commit(t *testing.T, message string) string {
 func (s gitServer) with(t *testing.T, token string) func(*runner) {
 	return func(r *runner) {
 		r.gitEnv, r.http = []string{"GIT_SSL_CAINFO=" + s.ca}, s.Client().Transport
-		r.credentials = credential(t, map[string]string{"password": testPassword})
+		r.credentials = credential(t, map[string]string{"password": testPassword, "gitHosts": "127.0.0.1"})
 		if token != "" {
 			write(t, filepath.Join(r.credentials, "db", "gitToken"), token, 0o600)
 		}

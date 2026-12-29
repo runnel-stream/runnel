@@ -87,6 +87,9 @@ func (r runner) run(ctx context.Context) int {
 		return fail(err)
 	}
 	n.log.scrub = newScrubber(n.secrets)
+	if err = n.cfg.checkServers(r.credentials, n.secrets, n.logf); err != nil {
+		return fail(err)
+	}
 	if n.cfg.Target.Type == typeBigQuery && !googleConfigured() {
 		// Without this, Google's library would act as the machine.
 		return fail(errors.New("no Google credentials: a bigquery target needs a gcp credential on the node"))

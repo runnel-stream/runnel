@@ -179,6 +179,12 @@ func localProject(t *testing.T, files map[string]string) string {
 func credential(t *testing.T, keys map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
+	// The servers of the tests' configs, unless the test says its own.
+	for k, v := range map[string]string{"hosts": "db.example.com", "gitHosts": "git.example.com"} {
+		if _, ok := keys[k]; !ok && keys != nil {
+			write(t, filepath.Join(dir, "db", k), v, 0o600)
+		}
+	}
 	for k, v := range keys {
 		write(t, filepath.Join(dir, "db", k), v, 0o600)
 	}
@@ -373,12 +379,12 @@ func TestPostgresProfile(t *testing.T) {
 		t.Errorf("ca.pem: %v %v", fi, err)
 	}
 
-	// require only encrypts, whatever the credential has.
+	// require only encrypts, and the credential has to allow it.
 	f = newFake(t)
 	target = postgresTarget()
 	target["sslmode"] = "require"
 	run(t, t.Context(), object{"target": target, "credential": "db"}, func(r *runner) {
-		r.local, r.credentials = project, credential(t, map[string]string{"password": testPassword, "ca": ca})
+		r.local, r.credentials = project, credential(t, map[string]string{"password": testPassword, "allowUnverifiedTLS": "true"})
 	})
 	if got := f.output(t, "runnel"); got["sslmode"] != "require" || got["sslrootcert"] != nil {
 		t.Errorf("%v", got)
