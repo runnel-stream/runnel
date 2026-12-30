@@ -1,7 +1,8 @@
 // Command http is the http rill: an HTTP client. As a transform it sends
 // one request per input row (fields of the row may fill the URL, query,
 // headers and body) and writes each response; in source mode it sends one
-// request and writes its response.
+// request and writes its response. With paging a request is followed by those
+// for the list's other pages.
 package main
 
 import (
@@ -70,6 +71,7 @@ type config struct {
 	TimeoutMs    int               `json:"timeoutMs"`
 	MaxBodyBytes *int64            `json:"maxBodyBytes"`
 	Retries      *int              `json:"retries"`
+	Paging       *pagingConfig     `json:"paging"`
 }
 
 // options are what main fixes and tests change.
@@ -125,9 +127,12 @@ type client struct {
 	maxBody int64
 	retries int
 	http    *http.Client
-	usesRow bool // templates read fields of the row
-	warned  bool // the warning about * in hosts was logged
-	short   bool // the warning about a short secret was logged
+	usesRow bool     // templates read fields of the row
+	warned  bool     // the warning about * in hosts was logged
+	short   bool     // the warning about a short secret was logged
+	server  *url.URL // the config's url, its placeholders not filled in
+	paging  *paging  // nil: one request
+	fetched int      // pages, with paging
 }
 
 func newClient(o options, cfg config) (*client, error) {
@@ -159,6 +164,15 @@ func newClient(o options, cfg config) (*client, error) {
 	}
 	if dotSegment(templatePath(cfg.URL)) {
 		return nil, errors.New("config: url: a path segment . or .. would move up the path")
+	}
+	c.server = server
+	if cfg.Paging != nil {
+		if c.method != http.MethodGet {
+			return nil, fmt.Errorf("config: paging is for method GET, not %s", c.method)
+		}
+		if c.paging, err = newPaging(*cfg.Paging, server, cfg.Params); err != nil {
+			return nil, err
+		}
 	}
 	c.usesRow = !c.url.Fixed()
 	for k, v := range cfg.Params {
@@ -355,6 +369,9 @@ func fetch(ctx context.Context, o options, stdin io.Reader, stdout io.Writer) er
 			_ = w.Flush()
 			return err
 		}
+		if c.paging != nil {
+			o.log("pages fetched from %s: %d", shown(cfg.URL), c.fetched)
+		}
 		return w.Flush()
 	}
 	n := 0
@@ -376,6 +393,9 @@ func fetch(ctx context.Context, o options, stdin io.Reader, stdout io.Writer) er
 		_ = w.Flush()
 		return err
 	}
+	if c.paging != nil {
+		o.log("pages fetched: %d, for %d input rows", c.fetched, n)
+	}
 	return w.Flush()
 }
 
@@ -385,6 +405,15 @@ type request struct {
 	headers     map[string]string
 	body        []byte
 	contentType string
+	later       bool // a page whose URL holds what the server chose
+}
+
+// response is a response read whole.
+type response struct {
+	status int
+	header http.Header
+	body   []byte
+	url    *url.URL // where it came from, after redirects
 }
 
 func (c *client) build(row any, line []byte) (*request, error) {
@@ -442,32 +471,44 @@ func (c *client) build(row any, line []byte) (*request, error) {
 }
 
 // do sends the request of row (nil in source mode) and writes its
-// response, retrying what may pass on a second try.
+// response, or its pages.
 func (c *client) do(ctx context.Context, w *bufio.Writer, row any, line []byte) error {
 	r, err := c.build(row, line)
 	if err != nil {
 		return err
 	}
+	if c.paging != nil {
+		return c.pages(ctx, w, r)
+	}
+	resp, err := c.try(ctx, r)
+	if err != nil {
+		return err
+	}
+	return c.write(w, r, resp)
+}
+
+// try sends r, retrying what may pass on a second try.
+func (c *client) try(ctx context.Context, r *request) (*response, error) {
 	wait := c.o.retryWait
 	for attempt := 0; ; attempt++ {
-		status, header, body, err := c.send(ctx, r)
-		retry := c.retryable(status, err)
+		resp, err := c.send(ctx, r)
+		retry := c.retryable(resp.status, err)
 		if err == nil && (!retry || attempt == c.retries) {
-			return c.write(w, r, status, header, body)
+			return resp, nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		if !retry || attempt == c.retries {
-			return err
+			return nil, err
 		}
 		d := wait
-		if ra, e := strconv.Atoi(header.Get("Retry-After")); e == nil && ra >= 0 {
+		if ra, e := strconv.Atoi(resp.header.Get("Retry-After")); e == nil && ra >= 0 {
 			d = min(time.Duration(ra)*time.Second, maxRetryAfter)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(d):
 		}
 		wait = min(wait*2, maxRetryWait)
@@ -513,14 +554,15 @@ func beforeConnection(err error) bool {
 }
 
 // send sends r once and reads the response, at most maxBody bytes of it.
-func (c *client) send(ctx context.Context, r *request) (int, http.Header, []byte, error) {
+// With an error the response, never nil, has only the header, if any.
+func (c *client) send(ctx context.Context, r *request) (*response, error) {
 	var body io.Reader
 	if r.body != nil {
 		body = bytes.NewReader(r.body)
 	}
 	req, err := http.NewRequestWithContext(ctx, c.method, r.url, body)
 	if err != nil {
-		return 0, nil, nil, permanent{fmt.Errorf("%s %s: %w", c.method, shown(r.url), plain(err))}
+		return &response{}, permanent{fmt.Errorf("%s %s: %w", c.method, shown(r.url), plain(err))}
 	}
 	if r.contentType != "" {
 		req.Header.Set("Content-Type", r.contentType)
@@ -529,26 +571,27 @@ func (c *client) send(ctx context.Context, r *request) (int, http.Header, []byte
 		req.Header.Set(k, v)
 	}
 	if err := c.authorize(req); err != nil {
-		return 0, nil, nil, permanent{err}
+		return &response{}, permanent{err}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("%s %s: %w", c.method, shown(r.url), plain(err))
+		return &response{}, fmt.Errorf("%s %s: %w", c.method, shown(r.url), plain(err))
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBody+1))
 	if err != nil {
-		return 0, resp.Header, nil, fmt.Errorf("%s %s: reading the response: %w", c.method, shown(r.url), plain(err))
+		return &response{header: resp.Header}, fmt.Errorf("%s %s: reading the response: %w", c.method, shown(r.url), plain(err))
 	}
 	if int64(len(b)) > c.maxBody {
-		return 0, resp.Header, nil, permanent{fmt.Errorf("%s %s: the response body is more than %d bytes (maxBodyBytes)", c.method, shown(r.url), c.maxBody)}
+		return &response{header: resp.Header}, permanent{fmt.Errorf("%s %s: the response body is more than %d bytes (maxBodyBytes)", c.method, shown(r.url), c.maxBody)}
 	}
-	return resp.StatusCode, resp.Header, b, nil
+	return &response{status: resp.StatusCode, header: resp.Header, body: b, url: resp.Request.URL}, nil
 }
 
 // write writes a response: its body, or in output response an object with
 // status, headers and body. In output body a status other than 2xx fails.
-func (c *client) write(w *bufio.Writer, r *request, status int, header http.Header, body []byte) error {
+func (c *client) write(w *bufio.Writer, r *request, resp *response) error {
+	status, header, body := resp.status, resp.header, resp.body
 	if c.cfg.Output == "response" {
 		h := make(map[string]string, len(header))
 		for k, v := range header {
@@ -570,13 +613,7 @@ func (c *client) write(w *bufio.Writer, r *request, status int, header http.Head
 		return w.WriteByte('\n')
 	}
 	if status < 200 || status > 299 {
-		// A server may repeat the login. It is taken out before the cut, so
-		// that the cut leaves no part of it.
-		snip := c.o.scrub.scrub(string(body))
-		if len(snip) > errorSnippet {
-			snip = snip[:errorSnippet]
-		}
-		return fmt.Errorf("%s %s: HTTP %d %s: %q", c.method, shown(r.url), status, http.StatusText(status), snip)
+		return c.statusError(r, resp)
 	}
 	if len(body) == 0 {
 		return nil
@@ -588,6 +625,20 @@ func (c *client) write(w *bufio.Writer, r *request, status int, header http.Head
 		return w.WriteByte('\n')
 	}
 	return nil
+}
+
+// statusError is the error for a status other than 2xx.
+func (c *client) statusError(r *request, resp *response) error {
+	if r.later {
+		return fmt.Errorf("%s %s: HTTP %d %s (the answer's text is not shown: it may repeat the page's cursor or URL)", c.method, shown(r.url), resp.status, http.StatusText(resp.status))
+	}
+	// A server may repeat the login. It is taken out before the cut, so
+	// that the cut leaves no part of it.
+	snip := c.o.scrub.scrub(string(resp.body))
+	if len(snip) > errorSnippet {
+		snip = snip[:errorSnippet]
+	}
+	return fmt.Errorf("%s %s: HTTP %d %s: %q", c.method, shown(r.url), resp.status, http.StatusText(resp.status), snip)
 }
 
 // shown is a URL for messages: scheme, host and path, without the query
@@ -604,6 +655,14 @@ func shown(raw string) string {
 func plain(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
+		// Two errors of net/http show a header the server sent, which may be
+		// the URL of a next page or of a redirect, query and all.
+		switch text := ue.Err.Error(); {
+		case strings.HasPrefix(text, "failed to parse Location header"):
+			return errors.New("the redirect's Location header does not parse")
+		case strings.Contains(text, "malformed HTTP") || strings.Contains(text, "malformed MIME"):
+			return errors.New("the server's answer is not valid HTTP")
+		}
 		return ue.Err
 	}
 	return err

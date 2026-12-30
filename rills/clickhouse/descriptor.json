@@ -1,0 +1,181 @@
+{
+  "name": "clickhouse",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "ClickHouse",
+  "description": "Runs a query on ClickHouse and writes its rows, or inserts the input rows into a table in batches.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "static",
+      "name": "ClickHouse password",
+      "optional": true
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# clickhouse\n\nReads from or writes to a ClickHouse server, over its HTTP interface. One\nnode does one of two things, its `mode`:\n\n- `query`: runs one `SELECT` and writes each result row as a JSON object on\n  a line.\n- `write`: inserts the input rows into a table, in batches. It writes no\n  output.\n\nThe rill is a transform, so both modes need an incoming edge. `query` does\nnot use the rows of its input, but starts once the input has ended, so it can\nfollow the node that writes what it reads. Give it an `inline` node when\nnothing else comes before it.\n\nThe day's orders, summed up into another table:\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: daily-totals}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: read\n      rill: clickhouse@0.1.0\n      credentials: {static: warehouse}\n      config:\n        mode: query\n        host: clickhouse.example.com\n        database: shop\n        credential: warehouse\n        sql: |\n          SELECT toDate(created_at) AS day, customer, sum(total) AS total\n          FROM orders\n          WHERE toDate(created_at) = {day:Date} AND status IN {statuses:Array(String)}\n          GROUP BY day, customer\n        params: {day: \"2026-12-01\", statuses: [paid, sent]}\n    - id: write\n      rill: clickhouse@0.1.0\n      credentials: {static: warehouse}\n      config:\n        mode: write\n        host: clickhouse.example.com\n        credential: warehouse\n        table: reports.daily_totals\n        columns: [day, customer, total]\n  edges:\n    - {from: start, to: read}\n    - {from: read, to: write}\n```\n\n## Connection\n\n| Field | | |\n|---|---|---|\n| `mode` | `query` or `write` | required |\n| `host` | string | required: the server's name or address, without `https://` |\n| `port` | integer | the HTTP port; default 8443, with `tls: disable` 8123. Not the native port 9000 or 9440 |\n| `database` | string | default: the user's own |\n| `credential` | string | the node's `static` credential; without one no password is sent |\n| `user` | string | default `default`; leave it out when the credential has a `username` |\n| `tls` | `disable`, `require` or `verify-full` | default `verify-full`; see [TLS](#tls) |\n| `tlsServerName` | string | the name the server's certificate must have; default the host, and any other must be in the credential's key `hosts` |\n| `connectTimeoutMs` | integer | default 30000, at most 600000 |\n| `statementTimeoutMs` | integer | the time one statement may take, with reading its rows (in `write`, one batch); 0 or absent: no limit |\n\nThe keys of the credential are files under\n`/runnel/credentials/<credential>/`:\n\n| Key | |\n|---|---|\n| `password` | required |\n| `hosts` | required: the servers the login is for, `host` or `host:port`, with commas or line ends between them |\n| `username` | the user; without it the config's `user`, or `default` |\n| `ca` | one or more PEM certificates to trust instead of the public authorities |\n| `allowUnverifiedTLS` | the text `true`: the login may go to a server that is not checked, when the config has `tls: require` |\n| `allowPlaintext` | the text `true`: the login may go without TLS, when the config has `tls: disable`; it allows `tls: require` too |\n\n**A credential needs the key `hosts`**: without it the node fails before it\nconnects. The config's `host` must be one of them, so that nobody who can\nedit the Pipeline can have the password sent to a server of their own. An\nentry without a port allows every port. The entry `*` allows every server:\nthe node then logs a warning.\n\nThe login goes in headers, never in the address. A redirect fails the node,\nand proxies from the environment are not used. A `user` that differs from the\ncredential's `username` fails the node.\n\nWhoever edits the Pipeline writes the SQL that runs as this user. Give the\nuser only the rights it needs, on the server.\n\n### TLS\n\n- `verify-full`, the default, encrypts, and checks that the server's\n  certificate comes from a trusted authority and is for the host.\n- `require` encrypts but **does not check who the server is**: a machine in\n  the network path can pose as the server and take the password. With a\n  credential the node fails before it connects, unless the credential has the\n  key `allowUnverifiedTLS` (or `allowPlaintext`) with the text `true`.\n- `disable` does not encrypt: anyone in the network path can read the login\n  and the rows. With a credential the node fails before it connects, unless\n  the credential has the key `allowPlaintext` with the text `true`.\n\nWith the key `ca` in the credential only `verify-full` works, and only these\nauthorities are trusted. The variables `SSL_CERT_FILE` and `SSL_CERT_DIR` of\nthe node's `env` are not read.\n\n## Mode query\n\n| Field | | |\n|---|---|---|\n| `sql` | string | required: one statement |\n| `params` | object | the values of the placeholders, by name |\n| `settings` | object | how values are written, see below |\n\nThe statement is a `SELECT` (or `WITH`, `SHOW`, `DESCRIBE`, `EXISTS`,\n`EXPLAIN`). The rill adds `FORMAT JSONEachRow` to it, so a statement with a\n`FORMAT` clause of its own is refused, and so is more than one statement. A\ncolumn named `format` may need backticks.\n\nA placeholder is `{name:Type}`, such as `{day:Date}`. The server puts the\nvalue in: it is never part of the SQL text. A value is a text, a number, a\nboolean, `null` (for a `Nullable` type) or an array of these. Write a\n`DateTime` as `2026-12-01 10:00:00`. Values go in the request's address, as\nClickHouse wants them, so a proxy before the server may log them.\n\nRows are written as they arrive: the result is never held in memory as a\nwhole. Two result columns of one name fail the node: name one with `AS`.\n\n### Values\n\nThe server writes the values, so its version and settings count:\n\n- `Int64`, `UInt64` and wider integers are strings (`\"42\"`) before\n  ClickHouse 25.8 and numbers from 25.8 on. A number beyond 2^53 loses digits\n  in JavaScript and in many other readers. Set\n  `output_format_json_quote_64bit_integers` to be sure of one form.\n- `Decimal` is a number, unless `output_format_json_quote_decimals` is\n  `true`.\n- `NaN` and infinities are `null`, unless\n  `output_format_json_quote_denormals` is `true`.\n- `DateTime` is `2026-12-01 10:00:00`, in the time zone of the column or the\n  server; with `date_time_output_format: iso` it is `2026-12-01T10:00:00Z`.\n- A `String` that is not UTF-8 fails the node: use `base64Encode` on it, or\n  set `output_format_json_validate_utf8` to `true`, which replaces the bytes.\n\n`settings` takes these names, and `output_format_json_quote_64bit_floats`,\n`output_format_json_named_tuples_as_objects` and\n`output_format_json_escape_forward_slashes`. Other settings go into the\nquery's `SETTINGS` clause. A user with `readonly = 1` may change no setting.\n\n### An error in the middle of the rows\n\nClickHouse answers with success as soon as it has the first rows. When the\nquery fails later, the error comes in the middle of the result. The rill\nchecks that each line is a whole JSON object and that the answer ends as it\nshould, and otherwise fails the node: an error is never passed on as a row,\nnor a part of the result as if it were all.\n\nSome servers write the error as a last row `{\"exception\": \"Code: ...\"}`. The\nrill asks them not to, and takes such a last row for an error. So a query\nwhose only column is named `exception`, such as one on `system.query_log`,\ncan fail for a row of its own: name the column otherwise with `AS`.\n\n## Mode write\n\n| Field | | |\n|---|---|---|\n| `table` | string | required: `table` or `database.table` |\n| `columns` | array of strings | the columns to write; default: all of the table |\n| `batchRows` | integer | rows per `INSERT`; default 100000, at most 1000000 |\n| `batchBytes` | integer | bytes per `INSERT`; default 16777216, at most 67108864 |\n| `settings` | object | how values are read, see below |\n\nEach row is sent as it is, and its keys are the columns. A column that a row\ndoes not have gets its default. **A key that is not a column fails the node**;\nset `input_format_skip_unknown_fields: true` in `settings` to drop such keys.\nNames of tables and columns may have letters, digits, `_` and `-`.\n\nTimes may be `2026-12-01 10:00:00` or RFC 3339 (`2026-12-01T10:00:00Z`): the\nrill sets `date_time_input_format` to `best_effort`. `settings` can set it to\n`basic`, and takes `input_format_null_as_default` and\n`input_format_defaults_for_omitted_fields` too.\n\nA batch is sent when it has `batchRows` rows or `batchBytes` bytes, or when\nthe input ends: rows of a slow input wait for their batch. Each batch makes at\nleast one part of the table, so small batches are slow, and too many of them\nare refused. A batch is held in memory. A row may have 16 MiB.\n\n### When the node is started again\n\nA node that is started again starts from its first row and sends the same\nbatches again. Each has a name, `insert_deduplication_token`, made of\n`RUNNEL_WORK_ID` and the batch's number, by which the server knows a batch it\nhas already, and drops it:\n\n- `Replicated...` tables, and those of ClickHouse Cloud, do this by default.\n- **A plain `MergeTree` table does not**: a restart can insert a batch twice.\n  Set it for the table:\n  `ALTER TABLE t MODIFY SETTING non_replicated_deduplication_window = 1000`.\n- Other engines, such as `Memory` or `Log`, cannot.\n\nThe server remembers a limited number of the last batches (the settings\n`replicated_deduplication_window`, `replicated_deduplication_window_seconds`\nand `non_replicated_deduplication_window`). It must be more than the batches\nof one node, and of those that write to the table at the same time.\n\nA new Run has new names, and so has a queue's next attempt: they insert their\nrows again. `ReplacingMergeTree` helps there. In a node with `recovery:\ncheckpoint`, or parallel with `process: worker`, there is no\n`RUNNEL_WORK_ID`: the batches have no name then, and the log says so.\n\nA batch is not a transaction: when one fails, a part of its rows may be in\nthe table, and those of the batches before are.\n\nThe rill sets `async_insert` to 0, so a batch is in the table when the server\nhas answered.\n\n## Failures\n\nA failed statement fails the node (exit 1) with ClickHouse's error code and\nits name, such as `ClickHouse error 60 UNKNOWN_TABLE`. Messages of ClickHouse\nquote rows, parameters and the query, so only the beginning of those about\nthe statement itself or the user's rights is logged, without numbers and up\nto its first quote. For the others the log names the `query_id`: the whole\nmessage is in the server's table `system.query_log`.\n\nNothing is sent twice that the server may have begun with. Tried again, up to\n5 times, is only a batch for which no connection could be made after the\nserver had answered before, and a statement refused with error 202 (too many\nqueries at a time).\n\nThe node is `atomic` by default: its output is passed on once it succeeds.\nAfter `statementTimeoutMs`, or when the node is stopped, the connection is\nclosed; the server may go on with the statement for a while. Set\n`max_execution_time` in the query's `SETTINGS` to end it there.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode",
+      "host"
+    ],
+    "properties": {
+      "mode": {
+        "title": "Mode",
+        "description": "Query writes the rows of one query; write inserts the input rows into a table.",
+        "enum": [
+          "query",
+          "write"
+        ],
+        "x-enumTitles": [
+          "Run one query",
+          "Write rows to a table"
+        ]
+      },
+      "host": {
+        "title": "Host",
+        "description": "The server's name or address, without https:// and port; with a credential it must be in its key hosts.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_:][A-Za-z0-9_.:-]*$",
+        "maxLength": 253
+      },
+      "port": {
+        "title": "Port",
+        "description": "The server's HTTP port, not the native one; default 8443, with TLS off 8123.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "database": {
+        "title": "Database name",
+        "description": "The database of tables named without one; default the user's own.",
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+        "maxLength": 128
+      },
+      "credential": {
+        "title": "Credential",
+        "description": "The name of the node's static credential with the keys password, hosts (required: the only servers it may be sent to), and optionally username, ca (the server's certificate authority, PEM), allowUnverifiedTLS (true: the login may go to a server that is not checked) and allowPlaintext (true: the login may go without TLS); absent: no password.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$"
+      },
+      "user": {
+        "title": "User",
+        "description": "The database user; default default. Leave it out when the credential has a username.",
+        "type": "string",
+        "minLength": 1
+      },
+      "tls": {
+        "title": "TLS",
+        "description": "Verify-full checks the server's certificate, against the credential's key ca if it has one, and its name; require encrypts without checking who the server is, and disable does not encrypt: with a credential they are refused unless it has allowUnverifiedTLS or allowPlaintext, and always when it has ca; default verify-full.",
+        "default": "verify-full",
+        "enum": [
+          "disable",
+          "require",
+          "verify-full"
+        ],
+        "x-enumTitles": [
+          "Off",
+          "Encrypt, do not check the server",
+          "Encrypt and check the server"
+        ]
+      },
+      "tlsServerName": {
+        "title": "TLS server name",
+        "description": "The name the server's certificate must have, when the host is an address or a proxy; default the host, and any other must be in the credential's key hosts.",
+        "type": "string",
+        "minLength": 1
+      },
+      "sql": {
+        "title": "Query",
+        "description": "Mode query: one SELECT without a FORMAT clause; placeholders are {name:Type}, such as {day:Date}.",
+        "type": "string",
+        "minLength": 1,
+        "x-lang": "sql"
+      },
+      "params": {
+        "title": "Parameters",
+        "description": "Mode query: the values of the placeholders by name: texts, numbers, booleans, null or arrays.",
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array"
+          ]
+        }
+      },
+      "table": {
+        "title": "Table",
+        "description": "Mode write: the table rows are inserted into, table or database.table.",
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*([.][A-Za-z_][A-Za-z0-9_-]*)?$",
+        "maxLength": 257
+      },
+      "columns": {
+        "title": "Columns",
+        "description": "Mode write: the columns written; default all of the table.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+        }
+      },
+      "batchRows": {
+        "title": "Batch rows",
+        "description": "Mode write: the rows of one INSERT; default 100000.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000,
+        "default": 100000
+      },
+      "batchBytes": {
+        "title": "Batch bytes",
+        "description": "Mode write: the bytes of one INSERT, held in memory; default 16777216.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 67108864,
+        "default": 16777216
+      },
+      "settings": {
+        "title": "Format settings",
+        "description": "How values are written or read: date_time_output_format and some output_format_json_ settings in mode query, date_time_input_format and some input_format_ settings in mode write; the docs list them.",
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "string",
+            "integer",
+            "boolean"
+          ]
+        }
+      },
+      "connectTimeoutMs": {
+        "title": "Connect timeout",
+        "description": "The time connecting may take, in milliseconds; 0 or absent: 30000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 30000
+      },
+      "statementTimeoutMs": {
+        "title": "Statement timeout",
+        "description": "The time one statement may take, reading its rows included (mode write: one batch), in milliseconds; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 86400000,
+        "default": 0
+      }
+    }
+  }
+}

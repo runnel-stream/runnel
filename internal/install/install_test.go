@@ -1219,7 +1219,7 @@ func TestInstallStarterRills(t *testing.T) {
 	require.Equal(t, "ghcr.io/runnel-stream", reg.Spec.URL)
 	repos := slices.Sorted(maps.Keys(want))
 	require.Equal(t, repos, reg.Spec.Repositories)
-	require.Len(t, repos, 40)
+	require.Len(t, repos, 41)
 
 	var list v1alpha1.RillList
 	require.NoError(t, c.List(context.Background(), &list))

@@ -32,7 +32,7 @@ Transforms and connectors:
 | `parquet-json` | transform | the rows of Parquet files, also several joined, to JSON objects |
 | `json-parquet` | transform | JSON rows to one Parquet file with the columns the config names |
 | `decompress` | transform | gzip, zlib or a zip's first file, detected |
-| `http` | transform | an HTTP request per row (or one, `mode: source`); static credential for auth |
+| `http` | transform | an HTTP request per row (or one, `mode: source`), or all pages of a list; static credential for auth |
 | `sql` | transform | PostgreSQL or MySQL: a query's rows (`mode: query`), a lookup per row, or rows written to a table; static credential for the password |
 | `slack` | transform | a Slack message per row, or one at the end (`mode: summary`); rows pass through; static credential for the bot token or webhook URL |
 | `sftp` | transform | files of an SFTP server: a row per file (`mode: list`), their content (`read`), or the input to one file (`write`); static credential for the password or private key; the host key is checked |
@@ -43,6 +43,7 @@ Transforms and connectors:
 | `mongodb` | transform | MongoDB: the documents of a query (`mode: find`) or aggregation (`aggregate`) as rows, or rows inserted, upserted or deleted in a collection (`insert`, `upsert`, `delete`); static credential for the login and certificates |
 | `redis` | transform | Redis or Valkey: keys by a pattern (`mode: scan`) or a list's items (`pop`) as rows, a key's value added to each row (`get`), or each row written, deleted, published or pushed (`set`, `delete`, `publish`, `push`); static credential for the login and certificates |
 | `elasticsearch` | transform | Elasticsearch and OpenSearch: a row per document a search finds (`mode: search`), or a document indexed, updated or deleted per row (`bulk`), whose rows pass through; static credential for the login or API key |
+| `clickhouse` | transform | ClickHouse over HTTP: the rows of a query (`mode: query`), or the input rows inserted into a table in batches (`write`); static credential for the login |
 | `gcs-read` | source | Google Cloud Storage objects' content |
 | `gcs-list` | source | one JSON row per object under a prefix |
 | `gcs-write` | sink | the input to one object |
@@ -77,7 +78,9 @@ the only servers they may be sent to, needed with them, `ca` and `allowPlaintext
 and `redis` (keys `username` and `password`, `ca`, `clientCert` and
 `clientKey`, `hosts`, required with a password or a client key, and
 `allowPlaintext`) and `elasticsearch` (keys `username` and `password`, or
-`apiKey`, `hosts`, required with them, `ca` and `allowPlaintext`), all
+`apiKey`, `hosts`, required with them, `ca` and `allowPlaintext`) and
+`clickhouse` (keys `password`, `hosts`, required with it, and optionally
+`username`, `ca`, `allowPlaintext` and `allowUnverifiedTLS`), all
 optional; `duckdb`
 makes DuckDB secrets from the shim's AWS endpoint
 (`AWS_CONTAINER_CREDENTIALS_FULL_URI`) and gcp token file
@@ -236,6 +239,14 @@ node's credentials, by the same rule, and its program gets them as a
   and `ELASTICSEARCH_TEST_PASSWORD_FILE`, and for a private authority
   `ELASTICSEARCH_TEST_CA_FILE` (both paths). It makes an index and deletes it;
   it skips without `ELASTICSEARCH_TEST_URL`.
+- `clickhouse/` uses the standard library only, over ClickHouse's HTTP
+  interface; its tests run against an HTTP server of their own. It has a test
+  against a real ClickHouse behind the build tag `clickhouserill_integration`:
+  `RUNNEL_CLICKHOUSE_TEST_URL=http://127.0.0.1:8123 go test -tags
+  clickhouserill_integration -run TestRealServer -count=1 -v ./rills/clickhouse`.
+  For a login it takes `RUNNEL_CLICKHOUSE_TEST_USER` and
+  `RUNNEL_CLICKHOUSE_TEST_PASSWORD`. It makes tables and drops them; it skips
+  without `RUNNEL_CLICKHOUSE_TEST_URL`.
 
 ## Build
 

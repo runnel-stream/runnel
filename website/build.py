@@ -81,7 +81,7 @@ ul.plain{list-style:none;padding:0;margin:0}ul.plain li{padding:9px 0 9px 22px;p
 ul.plain li:before{content:"";position:absolute;left:2px;top:19px;width:8px;height:2px;background:var(--acc)}
 ul.plain.no li:before{background:var(--bad)}
 .md h2{font-size:22px;margin:38px 0 12px}.md h3{font-size:17px;margin:26px 0 8px}.md ol{padding-left:22px;margin:0 0 14px}.md td code,.md th code{white-space:nowrap}.md h2:first-child{margin-top:0}.md ul{padding-left:20px;margin:0 0 14px}.md li{margin:6px 0}.md table{margin:10px 0 18px}.md pre{margin:0 0 16px}.md{max-width:820px}
-.graphwrap{overflow-x:auto;margin-top:18px;padding-bottom:4px}.graph{display:block;max-width:none}\n.graph .node{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.graph .edge{fill:none;stroke:var(--acc);stroke-width:1.6;opacity:.75}.graph .dot{fill:var(--acc)}\n.graph .id{font:600 14px var(--sans,Inter,system-ui,sans-serif);fill:var(--text)}.graph .rill{font:12px var(--mono);fill:var(--acc2)}.graph .ver{fill:var(--dim)}\na.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--acc)}.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.terms{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:30px}@media(max-width:900px){.terms{grid-template-columns:1fr}}.term{background:#080a0c;border:1px solid var(--line);border-radius:12px;overflow:hidden;transition:opacity .4s}.term.idle{opacity:.45}.tbar{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}.tbar i{width:10px;height:10px;border-radius:50%;background:var(--line)}.tbar b{margin-left:8px;font:600 12px/1 var(--mono);color:var(--dim)}.tbody{height:524px;overflow-y:auto;padding:16px 18px;font:13px/1.65 var(--mono);color:#cfd6df;scrollbar-width:none}.tbody::-webkit-scrollbar{display:none}.tl{white-space:pre-wrap;word-break:break-word;min-height:1.65em}.tl.hid{display:none}.tl.cur .tx:after{content:'';display:inline-block;width:7px;height:1.05em;margin-left:2px;vertical-align:text-bottom;background:var(--acc)}.tp{color:var(--acc)}.td{color:var(--acc2)}.tc{color:var(--dim)}.t-out,.t-slow,.t-more{color:var(--dim)}.t-more{padding-left:4ch}.t-cmd,.t-ask,.t-say{color:var(--text)}.t-tool{color:#cfd6df}.replay{background:transparent;color:var(--acc);border:0;padding:0;font:inherit;cursor:pointer;text-decoration:underline}\n.graphwrap{overflow-x:auto;margin-top:18px;padding-bottom:4px}.graph{display:block;max-width:none}\n.graph .node{fill:var(--panel);stroke:var(--line);stroke-width:1.2}.graph .edge{fill:none;stroke:var(--acc);stroke-width:1.6;opacity:.75}.graph .dot{fill:var(--acc)}\n.graph .id{font:600 14px var(--sans,Inter,system-ui,sans-serif);fill:var(--text)}.graph .rill{font:12px var(--mono);fill:var(--acc2)}.graph .ver{fill:var(--dim)}\na.card{display:block;color:inherit}a.card:hover{text-decoration:none;border-color:var(--acc)}.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
 .pill{display:inline-block;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
 .note{border-left:2px solid var(--acc2);padding:4px 0 4px 16px;color:var(--dim);max-width:720px}
 form.access{display:grid;gap:14px;max-width:520px}form.access label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
@@ -117,6 +117,14 @@ HOME = '''<section class="hero"><div class="wrap">
 brew install runnel-stream/tap/runnel
 runnel up</code></pre>
   <p class="note" style="margin-top:10px;max-width:none">One more command runs <a href="/docs/first-pipeline">your first pipeline</a>. No cluster yet? The CLI creates a small one on your machine. <code style="white-space:nowrap">runnel install</code> uses a cluster of your own.</p>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker">Quick start</p>
+  <h2>Three commands, then ask your agent for a pipeline</h2>
+  <p class="lead">Install the CLI, start Runnel in Docker, and give your coding agent its tools. From there you say what you want in plain words.</p>
+  @@QUICK@@
+  <div class="row" style="margin-top:22px"><a class="btn ghost" href="/docs/first-pipeline">Your first pipeline</a><a class="btn ghost" href="/docs/connect-agent">Connect your agent</a></div>
 </div></section>
 
 <section><div class="wrap">
@@ -205,7 +213,7 @@ runnel up</code></pre>
       <tr><td>Streams records between steps</td><td class="y us">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Files</td><td class="n">No</td></tr>
       <tr><td>Survives losing a spot machine mid-step</td><td class="y us">Yes, tested</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="y">Yes</td></tr>
       <tr><td>Short-lived cloud credentials per node</td><td class="y us">Yes</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="y">Managed</td></tr>
-      <tr><td>Ready-made integrations</td><td class="n us">40</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
+      <tr><td>Ready-made integrations</td><td class="n us">41</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
       <tr><td>Years in production, large community</td><td class="n us">No</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
       <tr><td>Cloud-agnostic</td><td class="y us">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No, hosted</td></tr>
       <tr><td>Try it on a laptop with only Docker</td><td class="y us">Yes, one command</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Needs a cluster</td><td class="n">Hosted</td></tr>
@@ -601,6 +609,133 @@ DOCS_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Docs</p
     "".join('<a class="card" href="' + GUIDE + n + '.md"><h3>' + esc(t) + '</h3><p class="dim">' + esc(x) + '</p></a>' for n, t, x in MORE_GUIDES) +
     '</div></div></section>')
 
+
+def term(title, lines, cls=""):
+    """A terminal window whose lines the page's script plays back. Each line is (kind, text):
+    cmd and ask are typed, the others appear. All the text is in the HTML as built."""
+    out = []
+    for kind, text in lines:
+        mark = {"cmd": '<span class="tp">$ </span>', "ask": '<span class="tp">&gt; </span>', "tool": '<span class="td">&#9679; </span>', "res": '<span class="tc">  &#9151; </span>'}.get(kind, "")
+        out.append('<div class="tl t-%s" data-k="%s">%s<span class="tx">%s</span></div>' % (kind, kind, mark, esc(text)))
+    return ('<div class="term %s"><div class="tbar"><i></i><i></i><i></i><b>%s</b></div><div class="tbody">%s</div></div>' % (cls, esc(title), "".join(out)))
+
+# The quick start is built from the recordings in quickstart/ (see its README).
+import json as _json
+
+def _cast(name):
+    rows = [_json.loads(l) for l in open("quickstart/" + name, encoding="utf-8")][1:]
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "".join(r[2] for r in rows)).replace("\r", "")
+
+def _shown(name, lines):
+    """The lines of a window, each of which must be a whole line of the recording."""
+    have = set(l.strip() for l in _cast(name).split("\n"))
+    for kind, text in lines:
+        if kind not in ("cmd", "gap") and text not in have:
+            raise SystemExit("quick start: %s has no line %r" % (name, text))
+    return lines
+
+QUICK_LEFT = (
+    [("cmd", "brew install runnel-stream/tap/runnel")] +
+    _shown("1-brew-install.cast", [
+        ("out", "==> Do you want to proceed with the trust change? [y/n]"),
+        ("out", "==> Trusted formula runnel-stream/tap/runnel"),
+        ("out", "==> Fetching downloads for: runnel"),
+        ("out", "==> Installing runnel from runnel-stream/tap"),
+        ("out", "\U0001F37A  /opt/homebrew/Cellar/runnel/0.3.7: 6 files, 49.6MB, built in 1 second")]) +
+    [("gap", ""), ("cmd", "runnel up --no-console")] +
+    _shown("2-runnel-up.cast", [
+        ("out", "Docker: ok (4 CPUs, 15.3 GiB)"),
+        ("slow", "Creating the local cluster runnel-local ... done (11 s)"),
+        ("slow", "Installing Runnel 0.3.7 ... done (51 s)"),
+        ("out", "For an agent: runnel mcp --local")]) +
+    [("gap", ""), ("cmd", "claude mcp add runnel -- runnel mcp --local")] +
+    _shown("3-claude-mcp-add.cast", [
+        ("out", "\u2714 Added stdio MCP server runnel with command: runnel mcp --local to local config")]) +
+    [("gap", ""), ("cmd", "claude")])
+
+def _result(tool, arg, text, err):
+    """One line for a tool's result, computed from what the tool returned."""
+    if err: return text
+    d = _json.loads(text)
+    if tool == "list_rills": return "%d rills installed" % len(d["rills"])
+    if tool == "get_recipe": return d["title"] + ": " + ", ".join(d["rills"]) if "name" in arg else "%d recipes" % len(d["recipes"])
+    if tool == "get_rill": return d["descriptor"]["description"]
+    if tool == "list_projects": return "%d projects" % len(d["projects"])
+    if tool == "create_project": return "project %s, environment %s" % (d["name"], d["environments"][0]["name"])
+    if tool == "list_registries": return ", ".join("%s: %s, %d rills" % (r["name"], r["url"], len(r["repositories"])) for r in d["registries"])
+    if tool == "wait_for_environment": return "%s is %s" % (d["environment"]["name"], d["environment"]["phase"])
+    if tool == "apply_pipeline": return "applied: %s, valid: %s" % (str(d["applied"]).lower(), str(d["valid"]).lower())
+    if tool == "start_run": return d["name"]
+    if tool == "wait_for_run": return "%s, %s" % (d["run"]["phase"], d["run"]["summary"])
+    if tool == "run_logs": return d["log"].strip()
+    raise SystemExit("quick start: no summary for the tool " + tool)
+
+def _arg(tool, a):
+    if tool == "apply_pipeline": return a["pipeline"]["metadata"]["name"]
+    return "  ".join(str(v) for k, v in a.items() if k not in ("timeoutSeconds", "records", "tail") and not (k in ("project", "environment") and tool not in ("get_environment", "create_project", "wait_for_environment")))
+
+def _session(name):
+    rows = [_json.loads(l) for l in open("quickstart/" + name, encoding="utf-8")]
+    cmd = rows[0]["recorder"]["command"]
+    out, calls, say = [("ask", cmd[cmd.index("-p") + 1]), ("gap", "")], {}, ""
+    for r in rows[1:]:
+        ev = r["event"]
+        for c in (ev.get("message") or {}).get("content") or []:
+            if c.get("type") == "tool_use" and c["name"].startswith("mcp__runnel__"):
+                tool = c["name"][len("mcp__runnel__"):]
+                calls[c["id"]] = (tool, c["input"])
+                out.append(("tool", ("runnel - " + tool + "   " + _arg(tool, c["input"])).rstrip()))
+                if tool == "apply_pipeline":
+                    spec = c["input"]["pipeline"]["spec"]
+                    out.append(("more", "  ->  ".join("%s (%s)" % (n["id"], n.get("rill") or "image " + n["image"]) for n in spec["nodes"])))
+                    for n in spec["nodes"]:
+                        for route in (n.get("config") or {}).get("routes") or []:
+                            out.append(("more", '%s: filter "%s"' % (n["id"], route["filter"])))
+            elif c.get("type") == "tool_result" and c["tool_use_id"] in calls:
+                tool, arg = calls[c["tool_use_id"]]
+                text = c["content"] if isinstance(c["content"], str) else "".join(i.get("text", "") for i in c["content"])
+                if tool == "read_stream":
+                    recs = _json.loads(text)["records"]
+                    out.append(("res", recs[0]))
+                    out.extend(("more", x) for x in recs[1:4])
+                else:
+                    out.append(("res", _result(tool, arg, text, c.get("is_error"))))
+            elif c.get("type") == "text" and ev["type"] == "assistant":
+                say = c["text"]
+    paras = say.split("\n\n")
+    note = next(l for l in say.split("\n") if l.startswith("- **CSV node:**"))
+    plain = lambda t: t.replace("**", "").replace("`", "")
+    out += [("gap", ""), ("say", plain(paras[0])), ("say", plain(note[2:]))]
+    return out
+
+QUICK_RIGHT = _session("4-claude-session.jsonl")
+QUICK = ('<div class="terms" id="quick">' + term("Terminal", QUICK_LEFT, "t-left") + term("Claude Code", QUICK_RIGHT, "t-right") + '</div>'
+         '<p class="note" style="margin-top:14px;max-width:none">Recorded on a Mac with Docker on 30 December 2026, the agent in one take in Claude Code\'s print mode. It plays faster than it happened, and long output is cut or summed up. '
+         '<a href="https://github.com/runnel-stream/runnel/tree/main/website/quickstart">The recordings</a>. '
+         '<button type="button" class="replay" id="replay" hidden>Play again</button></p>')
+
+QUICK_JS = """(function(){
+  var root=document.getElementById('quick');if(!root)return;
+  var still=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var wins=[].slice.call(root.querySelectorAll('.term')),btn=document.getElementById('replay'),run=0;
+  function wait(ms){return new Promise(function(r){setTimeout(r,ms);});}
+  function reset(){wins.forEach(function(w,i){w.classList.toggle('idle',i>0);[].forEach.call(w.querySelectorAll('.tl'),function(l){l.classList.add('hid');var x=l.querySelector('.tx');if(!x.dataset.t){x.dataset.t=x.textContent;}});w.querySelector('.tbody').scrollTop=0;});}
+  async function play(w,me){
+    w.classList.remove('idle');var body=w.querySelector('.tbody'),ls=w.querySelectorAll('.tl');
+    for(var i=0;i<ls.length;i++){
+      if(me!==run)return;var l=ls[i],k=l.dataset.k,x=l.querySelector('.tx'),t=x.dataset.t;
+      if(k==='cmd'||k==='ask'){x.textContent='';l.classList.remove('hid');l.classList.add('cur');await wait(350);
+        var step=k==='ask'?3:1;for(var c=0;c<t.length;c+=step){if(me!==run)return;x.textContent=t.slice(0,c+step);body.scrollTop=body.scrollHeight;await wait(k==='ask'?24:32);}
+        x.textContent=t;await wait(420);l.classList.remove('cur');}
+      else{await wait(k==='slow'?1300:k==='tool'?420:k==='res'?300:k==='say'?600:k==='gap'?120:170);l.classList.remove('hid');}
+      body.scrollTop=body.scrollHeight;}
+    await wait(500);}
+  async function start(){var me=++run;btn.hidden=true;reset();for(var i=0;i<wins.length;i++){await play(wins[i],me);if(me!==run)return;}btn.hidden=false;}
+  if(still||!('IntersectionObserver' in window)){return;}
+  reset();btn.addEventListener('click',start);
+  var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){io.disconnect();start();}});},{threshold:.35});io.observe(root);
+})();"""
+
 import json as _json
 
 CATS = [("source", "Sources", "Start a stream."), ("transform", "Transforms", "Read records, write records."), ("sink", "Sinks", "End a stream.")]
@@ -661,7 +796,7 @@ def page(path, html, title, desc, js=""):
 bundle = {
   "layouts": {"main": {"html": LAYOUT_HTML, "css": LAYOUT_CSS, "js": LAYOUT_JS}},
   "pages": [
-    page("/", fill(HOME.replace("@@PARTS@@", PARTS).replace("@@PIPE@@", PIPE)), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account."),
+    page("/", fill(HOME.replace("@@PARTS@@", PARTS).replace("@@PIPE@@", PIPE).replace("@@QUICK@@", QUICK)), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account.", QUICK_JS),
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
     page("/rills", fill(RILLS), "%d pipeline nodes: SQL, Kafka, BigQuery, S3, dbt | Runnel rills" % len(RILL_LIST), "The catalogue of ready-made Runnel pipeline nodes: PostgreSQL and MySQL, BigQuery, Kafka, MongoDB, Redis, Elasticsearch, S3 and GCS, dbt, HTTP, Python, JavaScript, PyTorch, Slack, email and SFTP."),

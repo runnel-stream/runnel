@@ -16,7 +16,7 @@ var annotated = []string{"router", "devnull", "random", "inline", "mock", "duckd
 	"js", "python", "filter", "dedupe", "json-map", "json-split", "csv-json", "json-csv", "parquet-json", "json-parquet", "decompress", "http",
 	"gcs-read", "gcs-list", "gcs-write", "queue-push", "zip-list", "zip-read", "face-landmarks",
 	"s3-read", "s3-list", "s3-write", "pytorch", "sql", "shell", "slack", "sftp", "bigquery", "dbt", "kafka", "email",
-	"mongodb", "redis", "elasticsearch"}
+	"mongodb", "redis", "elasticsearch", "clickhouse"}
 
 func configSchema(t *testing.T, name string) map[string]any {
 	t.Helper()
@@ -242,6 +242,16 @@ func TestStarterSchemaHints(t *testing.T) {
 		"connectTimeoutMs": float64(30000), "requestTimeoutMs": float64(60000), "timeoutMs": float64(0)} {
 		if got := prop(elasticsearch, k)["default"]; got != want {
 			t.Errorf("elasticsearch %s default = %v, want %v", k, got, want)
+		}
+	}
+	clickhouse := configSchema(t, "clickhouse")
+	if got := prop(clickhouse, "sql")["x-lang"]; got != "sql" {
+		t.Errorf("clickhouse sql x-lang = %v, want sql", got)
+	}
+	for k, want := range map[string]any{"port": nil, "tls": "verify-full", "batchRows": float64(100000), "batchBytes": float64(16777216),
+		"connectTimeoutMs": float64(30000), "statementTimeoutMs": float64(0)} {
+		if got := prop(clickhouse, k)["default"]; got != want {
+			t.Errorf("clickhouse %s default = %v, want %v", k, got, want)
 		}
 	}
 	dbt := configSchema(t, "dbt")
@@ -473,6 +483,10 @@ func TestStarterSchemasKeepConfigs(t *testing.T) {
 			`{"mode": "search", "url": "https://search.example.com:9200", "credential": "search", "index": "logs-*,-logs-old", "query": {"term": {"status": "{{$.status}}"}}, "sort": [{"created": "desc"}, "_doc"], "source": ["customer", "total"], "maxRows": 5000, "flatten": true, "pageSize": 500, "scrollKeepAliveMinutes": 10}`,
 			`{"mode": "bulk", "url": "http://es:9200/base", "credential": "search", "allowPlaintextAuth": true, "index": "products", "idField": "order.id", "removeIdField": true, "routingField": "shop", "refresh": "wait_for", "onError": "skip"}`,
 			`{"mode": "bulk", "url": "https://es:9200", "index": "events", "op": "create", "idField": "id", "onConflict": "skip", "refresh": false, "batchRows": 100, "batchBytes": 1048576}`,
+		},
+		"clickhouse": {
+			`{"mode": "query", "host": "ch.example.com", "credential": "warehouse", "database": "shop", "sql": "SELECT * FROM orders WHERE day = {day:Date} AND id IN {ids:Array(UInt64)}", "params": {"day": "{{$.day}}", "ids": [1, 2], "none": null}, "settings": {"output_format_json_quote_64bit_integers": true, "date_time_output_format": "iso"}}`,
+			`{"mode": "write", "host": "10.0.0.7", "port": 8123, "tls": "disable", "user": "loader", "table": "shop.orders", "columns": ["id", "items.sku"], "batchRows": 5000, "batchBytes": 1048576, "settings": {"input_format_skip_unknown_fields": 1}, "statementTimeoutMs": 60000}`,
 		},
 		"dbt": {
 			`{"project": {"bucket": "s3://my-data/dbt/", "region": "eu-west-1"}, "credential": "db", "target": {"type": "postgres", "host": "h", "port": 6432, "database": "d", "user": "u", "schema": "s", "sslmode": "require"}, "command": "build", "select": ["tag:{{$.tag}}", "+orders"], "exclude": ["path:models/x"], "vars": {"day": "{{$.day}}", "n": [1, null]}}`,

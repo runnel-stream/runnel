@@ -9,7 +9,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: fetch
-      rill: http@0.1.2
+      rill: http@0.1.3
       credentials: {static: orders-api}
       config:
         mode: source

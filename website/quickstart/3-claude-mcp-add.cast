@@ -1,0 +1,3 @@
+{"version": 2, "width": 100, "height": 30, "timestamp": 1798646121, "command": "claude mcp add runnel -- runnel mcp --local"}
+[0.101, "o", "✔ Added stdio MCP server runnel with command: runnel mcp --local to local config\r\nFile modified: ~/.claude/.claude.json [project: /tmp/demo]\r\n"]
+[0.445, "o", ""]

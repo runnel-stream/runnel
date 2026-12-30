@@ -1,0 +1,7 @@
+{"version": 2, "width": 100, "height": 30, "timestamp": 1798646009, "command": "runnel up --no-console"}
+[0.94, "o", "Docker: ok (4 CPUs, 15.3 GiB)\r\n"]
+[0.969, "o", "Creating the local cluster runnel-local ... "]
+[12.23, "o", "done (11 s)\r\n"]
+[12.238, "o", "Installing Runnel 0.3.7 ... "]
+[63.045, "o", "done (51 s)\r\nFor an agent: runnel mcp --local\r\nStop it with: runnel down   (keeps your data; --delete-data removes it)\r\nOpen the console with: runnel console --local\r\n"]
+[63.046, "o", ""]

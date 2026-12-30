@@ -334,7 +334,7 @@ Transforms and connectors:
 | `parquet-json` | transform | the rows of Parquet files, also several joined, to JSON objects |
 | `json-parquet` | transform | JSON rows to one Parquet file with the columns the config names |
 | `decompress` | transform | gzip, zlib or the first file of a zip |
-| `http` | transform | an HTTP request per row, or one request |
+| `http` | transform | an HTTP request per row, or one request; it can follow the pages of a list |
 | `sql` | transform | PostgreSQL or MySQL: the rows of a query, a lookup per row, or rows written to a table |
 | `slack` | transform | a Slack message per row, or one for the whole input; the rows pass through |
 | `sftp` | transform | files of an SFTP server: one JSON row per file, their content, or the whole input to one file |
@@ -345,6 +345,7 @@ Transforms and connectors:
 | `mongodb` | transform | MongoDB: the documents of a query or aggregation as rows, or rows inserted, upserted or deleted in a collection |
 | `redis` | transform | Redis or Valkey: keys by a pattern or a list's items as rows, a key's value added to each row, or each row written, deleted, published or pushed |
 | `elasticsearch` | transform | Elasticsearch and OpenSearch: a row per document a search finds, or a document indexed, updated or deleted per row; the rows pass through |
+| `clickhouse` | transform | ClickHouse: the rows of a query, or the input rows inserted into a table in batches |
 | `gcs-read` | source | the content of Google Cloud Storage objects |
 | `gcs-list` | source | one JSON row per object under a prefix |
 | `gcs-write` | sink | the whole input to one object |
@@ -360,7 +361,9 @@ Worth knowing:
 
 - `http` is a transform only. To make one request as a source would, use
   `mode: source` and still give it an incoming edge, from `inline` for
-  example; it does not read that input.
+  example; it does not read that input. For an API that answers its list in
+  pages, `paging` fetches them all: by the `Link` header, a next URL or
+  cursor in the body, a page number or an offset.
 - `sql` is a transform only, like `http`: with `mode: query` it reads no
   input but still needs an incoming edge. Its password comes from a
   `static` credential (key `password`, or `dsn` for a whole connection
@@ -479,6 +482,21 @@ Worth knowing:
   reason as `kafka`'s `brokers`. A login over `http://` is refused unless the
   config has `allowPlaintextAuth: true` and the credential has the key
   `allowPlaintext` with the content `true`. A redirect fails the node.
+- `clickhouse` speaks to a ClickHouse server's HTTP port (8443, or 8123
+  without TLS) and is a transform only: `mode: query` does not use its input
+  but needs an incoming edge, and starts once that input has ended. An error
+  that comes in the middle of a result fails the node. `mode: write` inserts
+  the rows in batches of up to 100000 and writes no output. A node started
+  again sends the same batches with the same `insert_deduplication_token`
+  (made of [`RUNNEL_WORK_ID`](#side-effects-and-runnel_work_id)): replicated
+  tables drop them, but **a plain `MergeTree` table takes them a second time**
+  unless its setting `non_replicated_deduplication_window` is above the number
+  of batches. The login (key `password`, and `username`) and a private
+  authority (`ca`) come from a `static` credential, which must have the key
+  `hosts` too, the servers it is for (`*`: any, with a warning in the log), for
+  the same reason as `kafka`'s `brokers`. `tls: disable` needs the key
+  `allowPlaintext`, and `tls: require` the key `allowUnverifiedTLS`, with the
+  text `true`.
 - `dedupe` compares the rows of one Run only, and must not be parallel: each
   batch would start with no keys. It holds about 50 bytes a distinct key, so
   10 million take about 500 MB: give the node that memory. More keys than its
@@ -517,7 +535,7 @@ Worth knowing:
   `docs/guide/large-data.md`, "One file out of a big remote archive",
   shows them with a Queue.
 - The gcs rills and `bigquery` use the Google client's default credentials; the s3 rills use
-  the AWS SDK's (see [S3](#s3)); `http`, `sql`, `slack`, `sftp`, `dbt`, `kafka`, `email`, `mongodb`, `redis` and `elasticsearch` read a static credential's files under
+  the AWS SDK's (see [S3](#s3)); `http`, `sql`, `slack`, `sftp`, `dbt`, `kafka`, `email`, `mongodb`, `redis`, `elasticsearch` and `clickhouse` read a static credential's files under
   `/runnel/credentials/<name>/`.
 
 ### S3

@@ -25,14 +25,14 @@
 - Nodes get short-lived cloud credentials minted per node. Pipelines hold no keys.
 
 ## Limits, stated plainly
-- 40 rills, not hundreds of connectors. No asset lineage.
+- 41 rills, not hundreds of connectors. No asset lineage.
 - No third-party security audit, no compliance certificates, no hosted version.
 
 ## Pages
 - [Home](/): overview and comparison with Airflow, Dagster, Argo Workflows and Modal
 - [Agents](/agents): what an agent can and cannot do
 - [Your data](/security): where data and credentials live
-- [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL and MySQL, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS
+- [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL and MySQL, ClickHouse, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS, Parquet and CSV, filter and dedupe
 - [Recipes](/recipes): whole pipelines to start from, each with its YAML, the credentials it needs, what to change and its limits
 - [Recipe: first-pipeline](/recipes/first-pipeline): generated orders filtered and written as CSV, with no credential and no server; one command applies and runs it
 - [Recipe: api-to-postgres](/recipes/api-to-postgres): an HTTP API's JSON list upserted into PostgreSQL every hour
@@ -43,7 +43,7 @@
 - [Recipe: queue-pytorch-inference](/recipes/queue-pytorch-inference): files scored by a PyTorch model, one run per queue item
 - [Docs](/docs): where to start, and links to the reference guides
 - [Your first pipeline](/docs/first-pipeline): from an empty machine with Docker to a finished Run in three commands
-- [How Runnel works](/docs/how-it-works): the parts of an installation, what happens in a Run, where rows are kept, and what a node does after losing its machine
+- [How Runnel works](/docs/how-it-works): a pipeline as you write it (nodes, edges and ports, params, what starts a Run), then the parts of an installation, what happens in a Run, where rows are kept, and what a node does after losing its machine
 - [Connect your agent](/docs/connect-agent): adding `runnel mcp` to Claude Code or any MCP client, and what to ask it first
 - [The recipe command](/docs/recipes): `runnel recipe list`, `save` and `apply`, with `--set`, `--run` and `--param`
 - [Compare](/compare): where Runnel is built differently from other pipeline tools, and where they are the better choice

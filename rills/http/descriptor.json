@@ -1,9 +1,9 @@
 {
   "name": "http",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "category": "transform",
   "title": "HTTP",
-  "description": "Sends an HTTP request per input row, or one request, and writes the responses.",
+  "description": "Sends an HTTP request per input row, or one request, and writes the responses; follows the pages of a list.",
   "network": true,
   "needs": [
     {
@@ -14,7 +14,7 @@
   ],
   "recovery": "atomic",
   "input": {},
-  "docs": "# http\n\nAn HTTP client.\n\n- `mode: \"transform\"` (the default): one request per input line, in\n  order. `{{dot.path}}` placeholders in `url`, `params`, `headers` and\n  `body` are filled from the row (the line parsed as JSON). For `POST`,\n  `PUT` and `PATCH` without a `body`, the line itself is sent.\n- `mode: \"source\"`: one request when the node starts; the input is not\n  read. The node still needs an incoming edge (it is a transform): give it\n  one from any source, such as `inline`.\n\nEach response's body is written as it is (a line end added when it lacks\none). A status other than 2xx fails the node (exit 1) with the status and\nthe start of the body. With `output: \"response\"` each response is\nwritten instead as one JSON row\n`{\"status\":404,\"headers\":{...},\"body\":...}` (the body parsed when it is\nJSON) and no status fails the node.\n\n```json\n{\"url\": \"https://api.example.com/users/{{id}}\",\n \"params\": {\"fields\": \"name,email\"},\n \"headers\": {\"Accept\": \"application/json\"},\n \"auth\": {\"credential\": \"example-api\", \"type\": \"bearer\"}}\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `mode` | `transform` or `source` | default `transform` |\n| `method` | string | default `GET` |\n| `url` | http or https URL | placeholders are escaped for the path, or the query after `?` |\n| `params` | object | query parameters, added to those in `url` |\n| `headers` | object | request headers |\n| `body` | string or JSON | a string is sent as text, anything else as JSON; string values may hold placeholders |\n| `auth` | object | see below |\n| `output` | `body` or `response` | default `body` |\n| `timeoutMs` | integer | one request, redirects and reading the response included; default 30000 |\n| `maxBodyBytes` | integer | the largest response body read; default 33554432 (32 MiB) |\n| `retries` | integer | tries again after a connection error, a timeout, or 429, 502, 503, 504 (`POST`, `PUT`, `PATCH`: only 429, 503 and errors before a connection); default 2 (waits 1 s, 2 s, ..., or `Retry-After`) |\n\nA placeholder whose field the row lacks fails the node with the line\nnumber; `null` fills in empty, an object or array its compact JSON.\n\n## Auth\n\nThe secret comes from a `static` credential the node is given, as files\nunder `/runnel/credentials/<credential>/`, read for every request:\n\n| `auth.type` | sends | files |\n|---|---|---|\n| `bearer` | `Authorization: Bearer <token>` | `<key>` (default `token`) |\n| `header` | `<auth.header>: <token>` | `<key>` (default `token`) |\n| `basic` | `Authorization: Basic ...` | `username` and `password` |\n\nThe credential has these keys too:\n\n| Key | |\n|---|---|\n| `hosts` | required: the servers the login is for, `host` or `host:port`, with commas or line ends between them |\n| `ca` | one or more PEM certificates to trust instead of the system's |\n| `allowPlaintext` | the text `true`: the login may go over `http://`, when the config asks for that with `auth.allowPlaintext` |\n\n**A credential used in `auth` needs the key `hosts`**: without it the node\nfails before it sends anything. The server in `url` must be one of them, so\nthat nobody who can edit the Pipeline can have the login sent to a server of\ntheir own. An entry without a port allows every port; a `url` without a port\nmeans 443 for `https://` and 80 for `http://`. The entry `*` allows every\nserver: the node then logs a warning. The list is checked when the node\nstarts and again before each request. For the example above, `hosts` is\n`api.example.com`.\n\nA login over `http://` can be read by anyone in the network path. It takes\ntwo yeses: `auth.allowPlaintext: true` in the config, from whoever writes the\nPipeline, and the key `allowPlaintext` with the text `true` in the\ncredential, from whoever made it. Either one alone fails the node before it\nsends anything. Such a login goes straight to the server: the variable\n`HTTP_PROXY` of the node's `env` is not used for it.\n\nHeader values are never logged, and messages show URLs without their\nquery. When a server repeats the login in an error page, the log shows `***`\nin its place; a secret of fewer than 6 characters is not taken out, and the\nnode logs a warning. The rows the node writes are not changed: with\n`output: \"response\"` a server's answer that repeats the login is passed on.\nRedirects are followed only on the same host and port, and never from\n`https://` to `http://`, so headers never reach another server.\n\nThe scheme, host and port of `url` cannot hold placeholders.\n\nA server whose certificate is signed by an authority of your own: give the\ncredential the key `ca` with that authority's certificate in PEM form (one or\nmore). With it the server is checked against those certificates only, and\nthe `url` must be `https://`. The variables `SSL_CERT_FILE` and\n`SSL_CERT_DIR` of the node's `env` are not read: whoever writes the Pipeline\nsets them, and the authorities a login is sent under are the operator's to\nname.\n\nA missing credential file or a body over `maxBodyBytes` is not retried.\nThe node is `atomic` by default\n(its output is passed on once it succeeds, and a failed node starts\nagain from its first row), so a request may be sent again after a\nfailure.\n",
+  "docs": "# http\n\nAn HTTP client.\n\n- `mode: \"transform\"` (the default): one request per input line, in\n  order. `{{dot.path}}` placeholders in `url`, `params`, `headers` and\n  `body` are filled from the row (the line parsed as JSON). For `POST`,\n  `PUT` and `PATCH` without a `body`, the line itself is sent.\n- `mode: \"source\"`: one request when the node starts; the input is not\n  read. The node still needs an incoming edge (it is a transform): give it\n  one from any source, such as `inline`.\n\nEach response's body is written as it is (a line end added when it lacks\none). A status other than 2xx fails the node (exit 1) with the status and\nthe start of the body. With `output: \"response\"` each response is\nwritten instead as one JSON row\n`{\"status\":404,\"headers\":{...},\"body\":...}` (the body parsed when it is\nJSON) and no status fails the node.\n\n```json\n{\"url\": \"https://api.example.com/users/{{id}}\",\n \"params\": {\"fields\": \"name,email\"},\n \"headers\": {\"Accept\": \"application/json\"},\n \"auth\": {\"credential\": \"example-api\", \"type\": \"bearer\"}}\n```\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `mode` | `transform` or `source` | default `transform` |\n| `method` | string | default `GET` |\n| `url` | http or https URL | placeholders are escaped for the path, or the query after `?` |\n| `params` | object | query parameters, added to those in `url` |\n| `headers` | object | request headers |\n| `body` | string or JSON | a string is sent as text, anything else as JSON; string values may hold placeholders |\n| `auth` | object | see below |\n| `output` | `body` or `response` | default `body` |\n| `timeoutMs` | integer | one request, redirects and reading the response included; default 30000 |\n| `maxBodyBytes` | integer | the largest response body read; default 33554432 (32 MiB) |\n| `retries` | integer | tries again after a connection error, a timeout, or 429, 502, 503, 504 (`POST`, `PUT`, `PATCH`: only 429, 503 and errors before a connection); default 2 (waits 1 s, 2 s, ..., or `Retry-After`) |\n| `paging` | object | fetches all pages of a list; see below |\n\nA placeholder whose field the row lacks fails the node with the line\nnumber; `null` fills in empty, an object or array its compact JSON.\n\n## Paging\n\nWith `paging` a request is followed by those for the list's other pages: in\n`mode: \"source\"` once, in `mode: \"transform\"` for each input row. Each page's\nbody is written as it is, one after another, so `json-split` with its `path`\ncan follow. With `output: \"response\"` there is one row per page.\n\n```json\n{\"mode\": \"source\",\n \"url\": \"https://api.example.com/v1/orders\",\n \"params\": {\"limit\": \"100\"},\n \"paging\": {\"type\": \"cursor\", \"path\": \"meta.next_cursor\", \"param\": \"cursor\"}}\n```\n\n| `paging.type` | the next page | the last page |\n|---|---|---|\n| `link` | the URL with `rel=\"next\"` in the `Link` response header | has no such link |\n| `nextUrl` | the URL in the body at `path` | has none there, or `null` or an empty string |\n| `cursor` | the first request again, with the query parameter `param` set to the value in the body at `path` | has none there, or `null` or an empty string; or has `false` at `morePath` |\n| `page` | the query parameter `param` (default `page`) counts up by 1 from `start` (default 1) | has an empty list at `itemsPath`, or none |\n| `offset` | the query parameter `param` (default `offset`) starts at 0 and grows by the number of items in the list at `itemsPath` | has an empty list, or none; with `limit`, fewer items than that |\n\n| Field | | |\n|---|---|---|\n| `path` | dot path | `nextUrl` and `cursor`, required |\n| `param` | string | `cursor` (required), `page`, `offset` |\n| `morePath` | dot path | `cursor`: a field such as `has_more`. `true` there without a cursor fails the node |\n| `itemsPath` | dot path | `page` and `offset`; absent: the body itself is the list |\n| `start` | integer | `page`: the first page's number |\n| `limitParam`, `limit` | string, integer | `offset`, both or none: the query parameter for the page size, and the size |\n| `maxPages` | integer | the most pages of one fetch; default 1000, at most 100000 |\n\n- Dot paths are those of `json-map`: `links.next`, `pages.0.url`.\n- A fetch with more pages than `maxPages` fails the node, so that a part of\n  a list never looks like all of it. The empty last page of `page` and\n  `offset` counts too. The same next URL or cursor twice in one fetch also\n  fails the node.\n- A path that is misspelt looks like the last page. The node logs how many\n  pages it fetched: check that number on the first Run.\n- `limit` must not be more than the API gives in one page. If it is, the\n  first page is shorter than `limit` and is taken for the last.\n- With `page` and `offset` the last page is written too. When its body has\n  no list at all, give `json-split` the setting `missing: skip`.\n- `paging` is for the method `GET` only. The body of a page must be JSON,\n  except for the type `link`. A page with the status 204 is the last.\n- `timeoutMs`, `maxBodyBytes` and `retries` are for each page. One page is\n  held in memory at a time.\n- A page with a status other than 2xx fails the node. With\n  `output: \"response\"` this holds from the second page on; on the first the\n  row is written and the fetch ends.\n- `params` are not added to a next URL, which is used as the server gave\n  it. A relative one is resolved against the URL of its page.\n\nThe server chooses the next URL, so it must have the scheme, host and port\nof `url`, with or without `auth`. Any other fails the node, and nothing is\nsent there. The key `hosts` is checked before each page. A next URL or a\ncursor of more than 8 KiB fails the node. Neither is logged: messages show\nURLs without their query, and for a page that was asked for with a next URL\nor cursor the text of an error answer is left out.\n\nA page that fails after its retries fails the node, and a node started\nagain fetches from the first page.\n\n## Auth\n\nThe secret comes from a `static` credential the node is given, as files\nunder `/runnel/credentials/<credential>/`, read for every request:\n\n| `auth.type` | sends | files |\n|---|---|---|\n| `bearer` | `Authorization: Bearer <token>` | `<key>` (default `token`) |\n| `header` | `<auth.header>: <token>` | `<key>` (default `token`) |\n| `basic` | `Authorization: Basic ...` | `username` and `password` |\n\nThe credential has these keys too:\n\n| Key | |\n|---|---|\n| `hosts` | required: the servers the login is for, `host` or `host:port`, with commas or line ends between them |\n| `ca` | one or more PEM certificates to trust instead of the system's |\n| `allowPlaintext` | the text `true`: the login may go over `http://`, when the config asks for that with `auth.allowPlaintext` |\n\n**A credential used in `auth` needs the key `hosts`**: without it the node\nfails before it sends anything. The server in `url` must be one of them, so\nthat nobody who can edit the Pipeline can have the login sent to a server of\ntheir own. An entry without a port allows every port; a `url` without a port\nmeans 443 for `https://` and 80 for `http://`. The entry `*` allows every\nserver: the node then logs a warning. The list is checked when the node\nstarts and again before each request. For the example above, `hosts` is\n`api.example.com`.\n\nA login over `http://` can be read by anyone in the network path. It takes\ntwo yeses: `auth.allowPlaintext: true` in the config, from whoever writes the\nPipeline, and the key `allowPlaintext` with the text `true` in the\ncredential, from whoever made it. Either one alone fails the node before it\nsends anything. Such a login goes straight to the server: the variable\n`HTTP_PROXY` of the node's `env` is not used for it.\n\nHeader values are never logged, and messages show URLs without their\nquery. When a server repeats the login in an error page, the log shows `***`\nin its place; a secret of fewer than 6 characters is not taken out, and the\nnode logs a warning. The rows the node writes are not changed: with\n`output: \"response\"` a server's answer that repeats the login is passed on.\nRedirects are followed only on the same host and port, and never from\n`https://` to `http://`, so headers never reach another server.\n\nThe scheme, host and port of `url` cannot hold placeholders.\n\nA server whose certificate is signed by an authority of your own: give the\ncredential the key `ca` with that authority's certificate in PEM form (one or\nmore). With it the server is checked against those certificates only, and\nthe `url` must be `https://`. The variables `SSL_CERT_FILE` and\n`SSL_CERT_DIR` of the node's `env` are not read: whoever writes the Pipeline\nsets them, and the authorities a login is sent under are the operator's to\nname.\n\nA missing credential file or a body over `maxBodyBytes` is not retried.\nThe node is `atomic` by default\n(its output is passed on once it succeeds, and a failed node starts\nagain from its first row), so a request may be sent again after a\nfailure.\n",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -154,6 +154,87 @@
         "minimum": 0,
         "maximum": 10,
         "default": 2
+      },
+      "paging": {
+        "title": "Paging",
+        "description": "Fetches all pages of a list, for method GET; each page is written as it is.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "title": "Type",
+            "description": "How the next page is found.",
+            "enum": [
+              "link",
+              "nextUrl",
+              "cursor",
+              "page",
+              "offset"
+            ],
+            "x-enumTitles": [
+              "Link header",
+              "Next URL in the body",
+              "Cursor in the body",
+              "Page number",
+              "Offset"
+            ]
+          },
+          "path": {
+            "title": "Path",
+            "description": "For nextUrl and cursor: the dot path of the next URL or cursor in the body.",
+            "type": "string",
+            "minLength": 1
+          },
+          "param": {
+            "title": "Query parameter",
+            "description": "For cursor (required), page (default page) and offset (default offset): the parameter that is set.",
+            "type": "string",
+            "minLength": 1
+          },
+          "morePath": {
+            "title": "More path",
+            "description": "For cursor: the dot path of a field that is false on the last page.",
+            "type": "string",
+            "minLength": 1
+          },
+          "itemsPath": {
+            "title": "Items path",
+            "description": "For page and offset: the dot path of the list in the body; absent: the body is the list.",
+            "type": "string",
+            "minLength": 1
+          },
+          "start": {
+            "title": "First page",
+            "description": "For page: the first page's number; default 1.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+          },
+          "limitParam": {
+            "title": "Limit parameter",
+            "description": "For offset, with limit: the parameter that holds the page size.",
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "title": "Limit",
+            "description": "For offset, with limitParam: the page size, not more than the API allows; a shorter page is the last.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "maxPages": {
+            "title": "Max pages",
+            "description": "A fetch with more pages fails the node; default 1000.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1000
+          }
+        }
       }
     }
   }

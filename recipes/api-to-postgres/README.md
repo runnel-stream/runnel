@@ -34,8 +34,9 @@ the rows with `run_samples` on `pick`. Then `apply_schedule`.
 
 ## Limits
 
-- One request, one page: an API that pages needs one `http` node in mode
-  `transform` after a node that writes the page numbers.
+- One request, one page, as written. For an API that pages, give the node
+  `fetch` a `paging` block: the docs of the `http` rill list the five kinds
+  (a `Link` header, a next URL, a cursor, a page number, an offset).
 - An item that the API no longer lists stays in the table.
 - A second Run writes the same rows again, which the upsert makes harmless.
 
