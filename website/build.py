@@ -205,7 +205,7 @@ runnel up</code></pre>
       <tr><td>Streams records between steps</td><td class="y us">Yes</td><td class="n">No</td><td class="n">No</td><td class="n">Files</td><td class="n">No</td></tr>
       <tr><td>Survives losing a spot machine mid-step</td><td class="y us">Yes, tested</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="n">Retry step</td><td class="y">Yes</td></tr>
       <tr><td>Short-lived cloud credentials per node</td><td class="y us">Yes</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="n">Your setup</td><td class="y">Managed</td></tr>
-      <tr><td>Ready-made integrations</td><td class="n us">36</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
+      <tr><td>Ready-made integrations</td><td class="n us">40</td><td class="y">Hundreds</td><td class="y">Many</td><td class="n">Few</td><td class="n">Few</td></tr>
       <tr><td>Years in production, large community</td><td class="n us">No</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
       <tr><td>Cloud-agnostic</td><td class="y us">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">No, hosted</td></tr>
       <tr><td>Try it on a laptop with only Docker</td><td class="y us">Yes, one command</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Needs a cluster</td><td class="n">Hosted</td></tr>

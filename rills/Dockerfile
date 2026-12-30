@@ -19,7 +19,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags=-s -o /out/ \
     ./rills/router ./rills/devnull ./rills/random ./rills/inline ./rills/mock \
-    ./rills/js ./rills/json-map ./rills/json-split ./rills/csv-json ./rills/json-csv ./rills/decompress \
+    ./rills/js ./rills/filter ./rills/dedupe ./rills/json-map ./rills/json-split ./rills/csv-json ./rills/json-csv ./rills/parquet-json ./rills/json-parquet ./rills/decompress \
     ./rills/http ./rills/gcs-read ./rills/gcs-list ./rills/gcs-write ./rills/queue-push \
     ./rills/zip-list ./rills/zip-read ./rills/s3-read ./rills/s3-list ./rills/s3-write \
     ./rills/sql ./rills/shell ./rills/slack ./rills/sftp ./rills/pytorch ./rills/dbt \
@@ -57,6 +57,16 @@ COPY --from=build /out/js /usr/local/bin/js
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/js"]
 
+FROM gcr.io/distroless/static:nonroot AS filter
+COPY --from=build /out/filter /usr/local/bin/filter
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/filter"]
+
+FROM gcr.io/distroless/static:nonroot AS dedupe
+COPY --from=build /out/dedupe /usr/local/bin/dedupe
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/dedupe"]
+
 FROM gcr.io/distroless/static:nonroot AS json-map
 COPY --from=build /out/json-map /usr/local/bin/json-map
 USER 65532:65532
@@ -76,6 +86,16 @@ FROM gcr.io/distroless/static:nonroot AS json-csv
 COPY --from=build /out/json-csv /usr/local/bin/json-csv
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/json-csv"]
+
+FROM gcr.io/distroless/static:nonroot AS parquet-json
+COPY --from=build /out/parquet-json /usr/local/bin/parquet-json
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/parquet-json"]
+
+FROM gcr.io/distroless/static:nonroot AS json-parquet
+COPY --from=build /out/json-parquet /usr/local/bin/json-parquet
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/json-parquet"]
 
 FROM gcr.io/distroless/static:nonroot AS decompress
 COPY --from=build /out/decompress /usr/local/bin/decompress

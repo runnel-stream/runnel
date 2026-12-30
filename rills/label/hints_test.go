@@ -13,7 +13,7 @@ import (
 // The starter rills whose config schemas carry the console's form hints:
 // a title and a description on every property, at any depth.
 var annotated = []string{"router", "devnull", "random", "inline", "mock", "duckdb",
-	"js", "python", "json-map", "json-split", "csv-json", "json-csv", "decompress", "http",
+	"js", "python", "filter", "dedupe", "json-map", "json-split", "csv-json", "json-csv", "parquet-json", "json-parquet", "decompress", "http",
 	"gcs-read", "gcs-list", "gcs-write", "queue-push", "zip-list", "zip-read", "face-landmarks",
 	"s3-read", "s3-list", "s3-write", "pytorch", "sql", "shell", "slack", "sftp", "bigquery", "dbt", "kafka", "email",
 	"mongodb", "redis", "elasticsearch"}
@@ -107,6 +107,23 @@ func TestStarterSchemaHints(t *testing.T) {
 	}
 	if got := prop(router, "timeoutMs")["default"]; got != float64(1000) {
 		t.Errorf("router timeoutMs default = %v, want 1000", got)
+	}
+	filter := configSchema(t, "filter")
+	if got := prop(filter, "where")["x-lang"]; got != "javascript" {
+		t.Errorf("filter where x-lang = %v, want javascript", got)
+	}
+	if got := prop(filter, "timeoutMs")["default"]; got != float64(1000) {
+		t.Errorf("filter timeoutMs default = %v, want 1000", got)
+	}
+	if got := prop(configSchema(t, "dedupe"), "maxKeys")["default"]; got != float64(10000000) {
+		t.Errorf("dedupe maxKeys default = %v, want 10000000", got)
+	}
+	toParquet := configSchema(t, "json-parquet")
+	if got := prop(toParquet, "columns")["x-key"]; got != "name" {
+		t.Errorf("json-parquet columns x-key = %v, want name", got)
+	}
+	if got := prop(toParquet, "rowGroupRows")["default"]; got != float64(100000) {
+		t.Errorf("json-parquet rowGroupRows default = %v, want 100000", got)
 	}
 	duckdb := configSchema(t, "duckdb")
 	if got := prop(duckdb, "sql")["x-lang"]; got != "sql" {
@@ -323,6 +340,14 @@ func TestStarterSchemasKeepConfigs(t *testing.T) {
 			`{"code": "import sys\nfor line in sys.stdin:\n    sys.stdout.write(line)\n"}`,
 			`{"code": "print(1)", "packages": ["requests", "pandas>=2,<3", "Flask[async]~=3.0"]}`,
 			`{"code": "print(1)", "packages": []}`,
+		},
+		"filter": {
+			`{"where": "row.status === 'paid' && row.amount > 100"}`,
+			`{"where": "{{$.where}}", "timeoutMs": 0}`,
+		},
+		"dedupe": {
+			`{}`,
+			`{"keys": ["user.id", "day"], "maxKeys": 100000000}`,
 		},
 		"json-map": {
 			`{"fields": {"id": "user.id", "city": "user.address.city", "firstTag": "tags.0"}}`,

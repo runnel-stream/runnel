@@ -1,0 +1,33 @@
+{
+  "name": "filter",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Filter",
+  "description": "Keeps the rows for which a JavaScript expression is true and drops the others.",
+  "input": {},
+  "docs": "# filter\n\nKeeps the rows for which a JavaScript expression is true and drops the\nothers.\n\n```json\n{\"where\": \"row.status === 'paid' && row.amount > 100\"}\n```\n\nkeeps `{\"id\":1,\"status\":\"paid\",\"amount\":250}` and drops\n`{\"id\":2,\"status\":\"paid\",\"amount\":40}` and\n`{\"id\":3,\"status\":\"open\",\"amount\":900}`.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `where` | JavaScript expression | true keeps the row |\n| `timeoutMs` | integer | the expression's time on one row; default 1000, at most 600000 |\n\nIn the expression, `row` is the line parsed as JSON (or the line as a\nstring when it is not JSON) and `line` is the line as a string. It runs in\nstrict mode with ES5.1 and most of ES6 (goja). Any true value of\nJavaScript keeps the row: a text that is not empty, a number other than 0.\n\nRows are written unchanged and in their order. To send rows to different\nnodes instead of dropping them, use `router`.\n\nAn expression that throws fails the node (exit 1) with the line number; so\ndoes one that takes longer than `timeoutMs` on a row, and one that does not\ncompile fails it at start. A field of an object that is not there throws:\nwrite `row.user?.city === 'Kyiv'` where `user` may be missing.\n\nNumbers are 64-bit floats, so an integer above 2^53 in `row` loses\nprecision (the row written is still the original line); compare such values\nas strings through `line`.\n\nAt the end the log says how many rows were read, kept and dropped. Rows\nare passed on as soon as the node has read everything its input has\nwritten so far, so a slow input is not held back.\n\n## Many pods\n\nEach row is looked at alone, so the node can be parallel:\n\n```yaml\n- id: paid\n  rill: filter@0.1.0\n  config:\n    where: row.status === 'paid'\n  parallel: {maxReplicas: 4}\n```\n\nIt then logs its counts once per batch. The expression must not keep\nanything from one row to the next, in a global for example.\n\nThe node is replayed by default after a failure, which needs the same\noutput for the same input: an expression that uses the time or random\nnumbers should set the node's `recovery` to `atomic`.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "where"
+    ],
+    "properties": {
+      "where": {
+        "title": "Where",
+        "description": "JavaScript expression over row (the line parsed as JSON) and line (its text); true keeps the row.",
+        "type": "string",
+        "minLength": 1,
+        "x-lang": "javascript"
+      },
+      "timeoutMs": {
+        "title": "Expression timeout",
+        "description": "The expression's time on one row, in milliseconds; 0 or absent: 1000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600000,
+        "default": 1000
+      }
+    }
+  }
+}

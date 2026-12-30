@@ -1,0 +1,113 @@
+{
+  "name": "json-parquet",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "JSON to Parquet",
+  "description": "Writes rows of JSON objects as one Parquet file.",
+  "input": {
+    "mediaType": "application/x-ndjson"
+  },
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/vnd.apache.parquet"
+    }
+  ],
+  "docs": "# json-parquet\n\nWrites rows of JSON objects as one Apache Parquet file.\n\n```json\n{\"columns\": [\n  {\"name\": \"id\", \"type\": \"int64\", \"optional\": false},\n  {\"name\": \"name\", \"type\": \"string\"},\n  {\"name\": \"price\", \"type\": \"decimal\", \"precision\": 10, \"scale\": 2},\n  {\"name\": \"at\", \"type\": \"timestamp\"}\n]}\n```\n\ntakes rows like\n\n```\n{\"id\":1,\"name\":\"Ann\",\"price\":12.50,\"at\":\"2026-12-30T12:00:00Z\"}\n{\"id\":2,\"price\":\"0.99\"}\n```\n\nThe output is the file's bytes: put `s3-write` or `gcs-write` after it. The\nwhole input becomes one file.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `columns` | list | required: the file's columns, in order |\n| `columns[].name` | string | required: the row's field, and the column's name |\n| `columns[].type` | string | required: a type below |\n| `columns[].optional` | boolean | the value may be null or missing; default true |\n| `columns[].precision`, `columns[].scale` | integers | of a `decimal`, which needs both: its digits in all (1 to 38) and after the point |\n| `compression` | `snappy`, `zstd`, `gzip` or `none` | default `snappy` |\n| `rowGroupRows` | integer | the most rows of a row group; default 100000, at most 10000000 |\n| `unknownFields` | `ignore` or `fail` | what a field that is not in `columns` does; default `ignore` |\n\n| Type | takes | is stored as |\n|---|---|---|\n| `string` | a string | STRING |\n| `int32`, `int64` | a whole number in range (`5`, `5.0`, `5e3`) | INT32, INT64 |\n| `float`, `double` | a number, or `\"NaN\"`, `\"Infinity\"`, `\"-Infinity\"` | FLOAT, DOUBLE |\n| `bool` | `true` or `false` | BOOLEAN |\n| `date` | `\"2026-12-30\"` | DATE |\n| `timestamp` | an RFC 3339 time with its zone, `\"2026-12-30T12:00:00Z\"` | TIMESTAMP in microseconds, UTC |\n| `decimal` | a number, or a string that holds one | DECIMAL |\n| `bytes` | base64, with its padding | BYTE_ARRAY |\n| `json` | any JSON value | JSON: its text, without spaces |\n\nA value that does not fit its column fails the node (exit 1) with the line\nnumber, the column and the reason, but not the value, so that the log holds no\ndata: a string for an `int64`, a number out of\nrange, a fraction in an `int32`, more decimals than `scale` (zeros at the end\ndo not count), a day that does not exist, a time finer than a microsecond.\nNothing is converted, cut or rounded, with one exception: a `float` or\n`double` is the nearest one to the number written, as everywhere. Use\n`decimal` for exact fractions. Numbers are read as they are written, so an\n`int64` above 2^53 is exact.\n\n`null` is NULL in every type, `json` too. A column with `optional: false`\nfails the node when a row's value is null or missing.\n\nThere are no nested types: no lists, structs or maps. Put such values in a\n`json` column, or make rows of them first with `json-map` or `json-split`.\n\nA field that is not a column is dropped, and the log names it once (the first 20\nsuch fields, and at most 100 bytes of a name). A line\nthat is not one JSON object, or has a field twice, fails the node with its\nline number.\n\nAn input without rows gives a file with the columns and no rows.\n\nAt the end the log says how many rows, row groups and bytes were written.\n\n## Memory\n\nRows are held until their row group is full, then written. A row group ends\nafter `rowGroupRows` rows, or sooner, after 128 MiB of input, so the memory\ndoes not grow with the input:\n\n```yaml\n- id: file\n  rill: json-parquet@0.1.0\n  config:\n    columns:\n      - {name: id, type: int64, optional: false}\n      - {name: name, type: string}\n    compression: zstd\n  resources:\n    requests: {memory: 512Mi}\n    limits: {memory: 1Gi}\n```\n\nWhat does grow is the file's directory, which Parquet writes last: a few\nKB for each column and row group, and the smallest and largest value of each\n`string`, `bytes` and `json` column in each row group. Those values may take\n48 MiB together; more fails the node, which only a long file of very long\nvalues reaches. A single value may have 128 MiB. A file has at most 32767 row\ngroups: with a small `rowGroupRows` a long input fails.\n\n## One pod\n\nThe rows become one file, so **do not make it parallel**: each batch would be\na file of its own, and nothing but `parquet-json` reads files joined like that.\n\nThe same input gives the same bytes, so the node is replayed after a failure,\nthe default. A node that fails leaves a file without its end, which no reader\ntakes for a whole one.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "columns"
+    ],
+    "properties": {
+      "columns": {
+        "title": "Columns",
+        "description": "The file's columns, in order.",
+        "type": "array",
+        "minItems": 1,
+        "x-key": "name",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "type"
+          ],
+          "properties": {
+            "name": {
+              "title": "Name",
+              "description": "The row's field, and the column's name in the file.",
+              "type": "string",
+              "minLength": 1
+            },
+            "type": {
+              "title": "Type",
+              "description": "One of string, int32, int64, float, double, bool, date, timestamp, decimal, bytes or json; a value that does not fit fails the node.",
+              "type": "string",
+              "pattern": "^(string|int32|int64|float|double|bool|date|timestamp|decimal|bytes|json)$"
+            },
+            "optional": {
+              "title": "Optional",
+              "description": "The value may be null or missing; default on.",
+              "type": "boolean",
+              "default": true
+            },
+            "precision": {
+              "title": "Precision",
+              "description": "A decimal's digits in all; required for a decimal, and only for it.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 38
+            },
+            "scale": {
+              "title": "Scale",
+              "description": "A decimal's digits after the point, at most the precision; required for a decimal, and only for it.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 38
+            }
+          }
+        }
+      },
+      "compression": {
+        "title": "Compression",
+        "description": "How the file's pages are compressed; default snappy.",
+        "enum": [
+          "snappy",
+          "zstd",
+          "gzip",
+          "none"
+        ],
+        "default": "snappy",
+        "x-enumTitles": [
+          "Snappy (fast)",
+          "Zstandard (smaller)",
+          "gzip",
+          "None"
+        ]
+      },
+      "rowGroupRows": {
+        "title": "Rows per row group",
+        "description": "The most rows of a row group, which is held in memory; default 100000.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000000,
+        "default": 100000
+      },
+      "unknownFields": {
+        "title": "Unknown fields",
+        "description": "What a field that is not in Columns does; default ignore.",
+        "enum": [
+          "ignore",
+          "fail"
+        ],
+        "default": "ignore",
+        "x-enumTitles": [
+          "Drop it",
+          "Fail the node"
+        ]
+      }
+    }
+  }
+}

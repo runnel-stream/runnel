@@ -23,10 +23,14 @@ Transforms and connectors:
 | `python` | transform | a Python script on stdin/stdout, pip packages from the config |
 | `shell` | transform | a bash or sh script on stdin/stdout, with curl, jq, awk, git and more |
 | `pytorch` | transform | a PyTorch program on a GPU or CPU, its checkpoints mirrored to GCS or S3 |
+| `filter` | transform | the rows for which a JavaScript expression is true |
+| `dedupe` | transform | each row only the first time its key is seen, within one Run |
 | `json-map` | transform | output fields picked from the row by dot paths |
 | `json-split` | transform | one row for each element of an array in each JSON value |
 | `csv-json` | transform | CSV records to JSON rows |
 | `json-csv` | transform | JSON rows to CSV with a header |
+| `parquet-json` | transform | the rows of Parquet files, also several joined, to JSON objects |
+| `json-parquet` | transform | JSON rows to one Parquet file with the columns the config names |
 | `decompress` | transform | gzip, zlib or a zip's first file, detected |
 | `http` | transform | an HTTP request per row (or one, `mode: source`); static credential for auth |
 | `sql` | transform | PostgreSQL or MySQL: a query's rows (`mode: query`), a lookup per row, or rows written to a table; static credential for the password |
@@ -106,7 +110,7 @@ node's credentials, by the same rule, and its program gets them as a
   value; `-version` prints only the version.
 - `internal/rill`: config reading, line reading with flushes while the
   input pauses, and route claims shared by the rills; `internal/jsvm`: the
-  JavaScript VM with a time budget per call (router, js), and a context
+  JavaScript VM with a time budget per call (router, filter, js), and a context
   for the Go functions the code calls, which ends after the code was
   interrupted, so that its `catch` cannot swallow a timeout or a stop;
   `internal/rowtemplate`: `{{dot.path}}` placeholders filled from a row, in

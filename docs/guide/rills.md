@@ -325,10 +325,14 @@ Transforms and connectors:
 | `python` | transform | a Python script on the input, pip packages from the config; reads and writes GCS and S3 with the node's credentials |
 | `shell` | transform | a bash or sh script on the input, with curl, jq, awk, git and more; can use the node's credentials |
 | `pytorch` | transform | a PyTorch program on a GPU or CPU, its checkpoints kept in GCS or S3 (see [PyTorch](#pytorch)) |
+| `filter` | transform | the rows for which a JavaScript expression is true; the others are dropped |
+| `dedupe` | transform | each row only the first time its key is seen, within one Run |
 | `json-map` | transform | output rows built from fields picked by dot paths |
 | `json-split` | transform | one row for each element of an array inside each JSON value |
 | `csv-json` | transform | CSV records to JSON rows |
 | `json-csv` | transform | JSON rows to CSV records with a header line |
+| `parquet-json` | transform | the rows of Parquet files, also several joined, to JSON objects |
+| `json-parquet` | transform | JSON rows to one Parquet file with the columns the config names |
 | `decompress` | transform | gzip, zlib or the first file of a zip |
 | `http` | transform | an HTTP request per row, or one request |
 | `sql` | transform | PostgreSQL or MySQL: the rows of a query, a lookup per row, or rows written to a table |
@@ -475,6 +479,10 @@ Worth knowing:
   reason as `kafka`'s `brokers`. A login over `http://` is refused unless the
   config has `allowPlaintextAuth: true` and the credential has the key
   `allowPlaintext` with the content `true`. A redirect fails the node.
+- `dedupe` compares the rows of one Run only, and must not be parallel: each
+  batch would start with no keys. It holds about 50 bytes a distinct key, so
+  10 million take about 500 MB: give the node that memory. More keys than its
+  `maxKeys` fail the node.
 - `python` installs the packages its config names when it starts, so its
   pods need network access to the package index (it is marked `network`).
 - `python` 0.1.2 and later declares optional `gcp` and `aws` needs: in a
@@ -498,6 +506,13 @@ Worth knowing:
   [PyTorch](#pytorch) below, show how a training resumes.
 - `decompress` does not bound its output: a small compressed input can
   write a very large stream.
+- `parquet-json` reads what `s3-read` and `gcs-read` write for a prefix of
+  Parquet files. It first writes its whole input to a temporary file: request
+  `ephemeral-storage` for all files together. A small file can hold very many
+  rows, so its output is not bounded either.
+- `json-parquet` makes one file of its whole input, and must not be parallel:
+  each batch would be a file of its own. It has no nested types: a `json`
+  column holds any value.
 - `zip-list` and `zip-read` need a server that answers range requests;
   `docs/guide/large-data.md`, "One file out of a big remote archive",
   shows them with a Queue.

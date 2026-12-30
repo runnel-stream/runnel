@@ -149,7 +149,7 @@ images-push:
 # $(RILL_REGISTRY)/<name>:<version> from its descriptor and labelled
 # stream.runnel.descriptor with the descriptor (rills/label checks it).
 RILLS := router devnull random inline mock \
-	js python json-map json-split csv-json json-csv decompress \
+	js python filter dedupe json-map json-split csv-json json-csv parquet-json json-parquet decompress \
 	http gcs-read gcs-list gcs-write queue-push duckdb \
 	zip-list zip-read face-landmarks s3-read s3-list s3-write sql shell slack sftp bigquery dbt kafka email \
 	mongodb redis elasticsearch

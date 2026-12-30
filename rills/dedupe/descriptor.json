@@ -1,0 +1,33 @@
+{
+  "name": "dedupe",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Dedupe",
+  "description": "Writes a row only the first time its key is seen and drops later rows with the same key.",
+  "input": {},
+  "docs": "# dedupe\n\nWrites a row only the first time its key is seen. Later rows with the same\nkey are dropped.\n\n```json\n{\"keys\": [\"user.id\", \"day\"]}\n```\n\nturns\n\n```\n{\"user\":{\"id\":7},\"day\":\"mon\",\"n\":1}\n{\"user\":{\"id\":7},\"day\":\"tue\",\"n\":2}\n{\"user\":{\"id\":7},\"day\":\"mon\",\"n\":3}\n```\n\ninto its first two rows.\n\nIt compares the rows of one Run only: **a new Run starts with no keys**, and\nwrites rows again that an earlier Run has written.\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `keys` | list of strings | dot paths of the values that make the key; absent: the whole line is the key |\n| `maxKeys` | integer | the most distinct keys the node holds; default 10000000, at most 100000000 |\n\nA path's steps are object keys, or array indexes (`items.0.sku`). Two rows\nhave the same key when the values at all paths are the same:\n\n- Values are compared as they are written, without the spaces between their\n  parts. `1` and `1.0` are different keys, and so are `1` and `\"1\"`,\n  `{\"a\":1,\"b\":2}` and `{\"b\":2,\"a\":1}`, and a letter and its `\\u` escape.\n- A path that leads nowhere counts as `null`. So all rows that have none of\n  the fields share one key, and only the first of them is written: check the\n  spelling of `keys` when the log says that nearly all rows were dropped.\n\nWithout `keys` the lines need not be JSON, and two are the same only when\nevery byte is. With `keys`, a line that is not JSON fails the node (exit 1)\nwith its line number.\n\nRows are written unchanged and in their order. They are passed on as soon as\nthe node has read everything its input has written so far, so a slow input is\nnot held back. At the end the log says how many rows were read, written and\ndropped.\n\n## Memory\n\nThe node holds 16 bytes of each distinct key's SHA-256, not the key itself.\nWith the table around it that is about 50 bytes a key: 10 million keys take\nabout 500 MB, however long they are. Give the node the memory:\n\n```yaml\n- id: once\n  rill: dedupe@0.1.0\n  config:\n    keys: [order_id]\n  resources:\n    requests: {memory: 1Gi}\n    limits: {memory: 1Gi}\n```\n\nA row that would be one key more than `maxKeys` fails the node with a message\nthat names `maxKeys`. The node never forgets a key to make room, so it lets no\nduplicate through. For more keys than fit in memory use a database,\nor `duckdb` if the rows are in files.\n\n## One pod\n\nThe node must see every row, so **do not make it parallel**: each batch would\nstart with no keys, and duplicates would get through without an error.\n\nThe same input gives the same output, so the node is replayed after a\nfailure, the default: it reads its input again from the start.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "keys": {
+        "title": "Keys",
+        "description": "Dot paths of the values that make a row's key (user.id, items.0.sku); absent: the whole line is the key.",
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "maxKeys": {
+        "title": "Most keys",
+        "description": "The most distinct keys the node holds, about 50 bytes of memory each; one more fails the node; default 10000000.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100000000,
+        "default": 10000000
+      }
+    }
+  }
+}
