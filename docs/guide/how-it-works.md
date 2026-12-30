@@ -1,6 +1,6 @@
 # How Runnel works
 
-What happens between writing a pipeline and a finished Run: which program does what, where the rows go, and what a lost machine costs you.
+What a pipeline is made of, how rows get from one node to the next, and what runs underneath: which program does what, where the rows rest, and what a lost machine costs you.
 
 ## The words
 
@@ -13,7 +13,115 @@ What happens between writing a pipeline and a finished Run: which program does w
 - A **project** has **environments**, and an environment is one Kubernetes
   namespace. Pipelines, Queues, Schedules and Runs live in an environment.
 
+## A pipeline, as you write it
+
+A Pipeline is a list of nodes and a list of edges. This one makes a thousand
+orders, keeps the paid ones and writes them as CSV:
+
+```yaml
+apiVersion: runnel.stream/v1alpha1
+kind: Pipeline
+metadata: {name: first-pipeline}
+spec:
+  nodes:
+    - id: orders
+      rill: mock@0.1.1
+      config:
+        generate: {count: 1000, fields: {id: seq, customer: string, total: float, paid: bool}}
+    - id: mark
+      rill: js@0.2.0
+      config:
+        code: |
+          function transform(row) {
+            if (!row.paid) return null;
+            row.size = row.total >= 500 ? "big" : "small";
+            return row;
+          }
+    - id: csv
+      rill: json-csv@0.1.1
+      config: {columns: [id, customer, total, size]}
+  edges:
+    - {from: orders, to: mark}
+    - {from: mark, to: csv}
+```
+
+Read it left to right: `orders` writes rows, `mark` reads them and writes
+fewer, `csv` reads those and writes text. Nothing else joins the nodes. There
+is no code that describes the graph, and no node imports anything of Runnel's.
+
+### A node
+
+A node is one step, and one container. You say what it runs and what it
+needs:
+
+| Field | What it says |
+|---|---|
+| `rill` or `image` | What runs. A rill is a ready-made node used by name and version, such as `sql@0.1.3`. An image is any container of yours that reads stdin and writes stdout. |
+| `config` | The node's settings: the query, the URL, the code. A rill's page lists its fields, and a config that does not fit them fails the Run at its start, before any node runs. |
+| `credentials` | Which Credential the node may use, by name. The secret itself is never in the pipeline. |
+| `resources`, `nodeClass` | How much CPU and memory the node gets, and what kind of machine it runs on: a cheap one, or one with a GPU. |
+| `recovery` | What the node does when it is started again: see below. A rill brings its own. |
+| `parallel` | Run the node as several pods that share the input. |
+| `outputs` | The node's output ports, when it has more than the one named `output`. |
+
+### An edge
+
+An edge joins the output of one node to the input of another. It is a
+stream: the second node gets each row soon after the first one wrote it, while
+both are running. Nobody waits for a finished file, and a stream may be larger
+than any machine's memory or disk.
+
+- A row is a line. For structured data it is one JSON object per line, and
+  the rills all speak it, which is why any rill can follow any other.
+- A node reads from at most one node. It may write to several: a node with
+  more than one output port sends each port down its own edge.
+- A node that reads more slowly than the one before it writes loses nothing.
+  The rows wait.
+- What a node writes to a port that no edge leaves is the result of the Run.
+  You can read it afterwards.
+
+The `router` rill is how a pipeline branches. It has a filter per port, so
+big orders can go one way and the rest another:
+
+```yaml
+  nodes:
+    - id: split
+      rill: router@0.1.1
+      outputs: [big, rest]
+      config:
+        routes: [{port: big, filter: "row.total >= 500"}]
+        default: rest
+  edges:
+    - {from: mark, to: split}
+    - {from: split, port: big, to: review}
+    - {from: split, port: rest, to: load}
+```
+
+### Params
+
+A pipeline can take values at the start of a Run. `{{$.day}}` in a node's
+`config`, `command`, `args` or `env` is replaced by the Run's param `day`, so
+one pipeline loads any day you name.
+
+### What starts a Run
+
+- You do, from the console, with `runnel` in a terminal, or by asking an agent.
+- A **Schedule** does, on a cron.
+- A **Queue** does, once per work item pushed to it, a few at a time.
+
+And a **Notifier** tells a webhook when a Run fails.
+
+### What you get back
+
+Every Run is kept: each node's state, its log, how much it read and wrote,
+samples of its memory and CPU, and the rows it wrote for as long as the
+pipeline's retention keeps them. A Run that fails names
+the node and the reason. The console draws the Run as the graph you wrote,
+and each node there opens its log and its rows.
+
 ## The parts
+
+So far the pipeline as you see it. This is what carries it.
 
 Everything below runs in your cluster. There is no service of ours that it
 calls.

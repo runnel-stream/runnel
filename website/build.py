@@ -130,16 +130,29 @@ runnel up</code></pre>
 </div></section>
 
 <section><div class="wrap">
-  <p class="kicker">How it works</p>
-  <h2>Containers pass rows to each other. Your bucket remembers them.</h2>
-  <p class="lead">A node is a container that reads rows on stdin and writes rows on stdout. Runnel starts one pod per node, carries the rows from one to the next, and keeps them in your object storage on the way.</p>
+  <p class="kicker">How a pipeline works</p>
+  <h2>A pipeline is a graph of containers. Rows flow along the edges.</h2>
+  <p class="lead">You list the nodes and join them with edges. Each node is a container that reads rows on stdin and writes rows on stdout, so what one node writes is what the next one reads, while both are running.</p>
+  @@PIPE@@
+  <div class="grid3">
+    <div class="card"><h3>A node is one step</h3><p class="dim">Use a ready-made rill by name, such as <code>sql</code>, <code>http</code> or <code>kafka</code>, and give it a config. Or use any image of yours. A node names the machine it wants, and the credential it may use.</p></div>
+    <div class="card"><h3>An edge is a stream</h3><p class="dim">Rows go to the next node as they are written, one JSON object per line. Nobody waits for a finished file, and a slow reader loses nothing. A stream can be larger than any machine's memory.</p></div>
+    <div class="card"><h3>Branch, spread, repeat</h3><p class="dim">A router sends rows down different edges. A parallel node runs as many pods that share the input. A Schedule starts Runs on a cron, a Queue starts one per work item.</p></div>
+  </div>
+  <div class="row" style="margin-top:22px"><a class="btn ghost" href="/docs/how-it-works">The pipeline, in full</a><a class="btn ghost" href="/recipes">Recipes to start from</a></div>
+</div></section>
+
+<section><div class="wrap">
+  <p class="kicker">Underneath</p>
+  <h2>Runnel carries the rows. Your bucket remembers them.</h2>
+  <p class="lead">Runnel starts one pod per node, carries the rows from one to the next, and keeps them in your object storage on the way.</p>
   @@PARTS@@
   <div class="grid3">
     <div class="card"><h3>1. Write it</h3><p class="dim">You, or your agent, write a Pipeline: nodes and the edges between them. The operator answers whether it is valid, and why not when it is not.</p></div>
     <div class="card"><h3>2. Run it</h3><p class="dim">A Run makes a pod for every node. A small shim in each pod feeds your program its input and takes its output. Your program needs no SDK.</p></div>
     <div class="card"><h3>3. Lose a machine</h3><p class="dim">Rows already written are in the bucket. A node whose pod is gone starts again alone; the nodes before it do not run again.</p></div>
   </div>
-  <div class="row" style="margin-top:22px"><a class="btn ghost" href="/docs/how-it-works">How it works, in full</a></div>
+  <div class="row" style="margin-top:22px"><a class="btn ghost" href="/docs/how-it-works#the-parts">The parts, in full</a></div>
 </div></section>
 
 <section><div class="wrap">
@@ -530,6 +543,15 @@ def parts_svg():
 
 PARTS = '<div class="graphwrap">' + parts_svg() + '</div>'
 
+def pipe_fig():
+    """The first recipe, as the chart of its nodes and as the text that makes it."""
+    src = open("../recipes/first-pipeline/pipeline.yaml").read()
+    text = "\n".join(l for l in src.split("\n") if not l.lstrip().startswith("#")).strip()
+    return ('<div class="graphwrap">' + graph.svg(yaml.safe_load(src), "The four nodes of the pipeline first-pipeline, joined left to right") + '</div>'
+            '<pre style="margin-top:18px;max-width:820px"><code>' + esc(text) + '</code></pre>')
+
+PIPE = pipe_fig()
+
 GUIDE = "https://github.com/runnel-stream/runnel/blob/main/docs/guide/"
 DOC_ORDER = ["first-pipeline", "how-it-works", "connect-agent", "recipes"]
 MORE_GUIDES = [("local", "Runnel on your machine", "What runnel up makes, where the data is, what was tested."),
@@ -553,12 +575,21 @@ def docs():
 
 DOCS = docs()
 
+def doc_body(d):
+    """The page's text; on how-it-works the chart of the parts goes under their heading."""
+    html = md(d["body"])
+    if d["name"] == "how-it-works":
+        mark = '<h2 id="the-parts">The parts</h2>'
+        assert mark in html
+        html = html.replace(mark, mark + PARTS)
+    return html
+
 def doc_page(d):
     others = "".join('<a class="btn ghost" href="/docs/' + o["name"] + '">' + esc(o["title"]) + '</a>' for o in DOCS if o is not d)
     return ('<section class="hero"><div class="wrap"><p class="kicker"><a href="/docs">Docs</a></p><h1>' + esc(d["title"]) + '</h1>'
             '<p class="lead">' + inline(d["summary"]) + '</p></div></section>'
-            + ('<section class="tight"><div class="wrap">' + PARTS + '</div></section>' if d["name"] == "how-it-works" else '') +
-            '<section class="tight"><div class="wrap"><div class="md">' + md(d["body"]) + '</div></div></section>'
+            + ('<section class="tight"><div class="wrap">' + PIPE.split("<pre")[0] + '</div></section>' if d["name"] == "how-it-works" else '') +
+            '<section class="tight"><div class="wrap"><div class="md">' + doc_body(d) + '</div></div></section>'
             '<section class="tight"><div class="wrap"><h2>More</h2><div class="row">' + others + '<a class="btn ghost" href="/docs">All docs</a></div></div></section>')
 
 DOCS_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Docs</p><h1>Start here</h1>'
@@ -630,7 +661,7 @@ def page(path, html, title, desc, js=""):
 bundle = {
   "layouts": {"main": {"html": LAYOUT_HTML, "css": LAYOUT_CSS, "js": LAYOUT_JS}},
   "pages": [
-    page("/", fill(HOME.replace("@@PARTS@@", PARTS)), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account."),
+    page("/", fill(HOME.replace("@@PARTS@@", PARTS).replace("@@PIPE@@", PIPE)), "Runnel: the pipeline engine your AI agent can operate", "Runnel is a cloud-agnostic pipeline engine: data and GPU pipelines as plain containers on any Kubernetes, or on a laptop with Docker. Agents operate it through 45 built-in MCP tools. Your data stays in your cloud account."),
     page("/agents", AGENTS, "Agent-first pipelines | Runnel", "What an AI agent can do with a Runnel installation through its built-in MCP server, and what it cannot."),
     page("/security", SECURITY, "Your data stays in your cluster | Runnel", "Where records, checkpoints, history and credentials live when you run Runnel, and what we do not claim."),
     page("/rills", fill(RILLS), "%d pipeline nodes: SQL, Kafka, BigQuery, S3, dbt | Runnel rills" % len(RILL_LIST), "The catalogue of ready-made Runnel pipeline nodes: PostgreSQL and MySQL, BigQuery, Kafka, MongoDB, Redis, Elasticsearch, S3 and GCS, dbt, HTTP, Python, JavaScript, PyTorch, Slack, email and SFTP."),
