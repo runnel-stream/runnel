@@ -25,14 +25,14 @@
 - Nodes get short-lived cloud credentials minted per node. Pipelines hold no keys.
 
 ## Limits, stated plainly
-- 41 rills, not hundreds of connectors. No asset lineage.
+- 43 rills, not hundreds of connectors. No asset lineage.
 - No third-party security audit, no compliance certificates, no hosted version.
 
 ## Pages
 - [Home](/): overview and comparison with Airflow, Dagster, Argo Workflows and Modal
 - [Agents](/agents): what an agent can and cannot do
 - [Your data](/security): where data and credentials live
-- [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL and MySQL, ClickHouse, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS, Parquet and CSV, filter and dedupe
+- [Rills](/rills): the catalogue of ready-made nodes, among them SQL on PostgreSQL, MySQL and SQL Server, ClickHouse, BigQuery, dbt, shell scripts, Python, JavaScript, PyTorch, HTTP, Kafka, Amazon SQS, Google Pub/Sub, MongoDB, Redis, Elasticsearch, email (SMTP), SFTP, Slack, S3 and GCS, Parquet and CSV, filter and dedupe
 - [Recipes](/recipes): whole pipelines to start from, each with its YAML, the credentials it needs, what to change and its limits
 - [Recipe: first-pipeline](/recipes/first-pipeline): generated orders filtered and written as CSV, with no credential and no server; one command applies and runs it
 - [Recipe: api-to-postgres](/recipes/api-to-postgres): an HTTP API's JSON list upserted into PostgreSQL every hour

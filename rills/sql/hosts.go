@@ -128,23 +128,23 @@ func (l *hostList) names(host string) bool {
 }
 
 // checkHosts makes sure that the config's host and port, and the name the
-// server is checked for, are in the credential's key hosts.
-func (c *config) checkHosts(dir string, log func(string, ...any)) error {
+// server is checked for, are in the credential's key hosts, and returns them.
+func (c *config) checkHosts(dir string, log func(string, ...any)) (*hostList, error) {
 	l, err := c.readHosts(dir)
 	switch {
 	case err != nil:
-		return err
+		return nil, err
 	case l == nil:
-		return fmt.Errorf("the credential %s has a password and no key hosts, so nothing was sent: add the key hosts to it with the servers the login is for, such as db.example.com:%d, or * for any server", c.Credential, c.Port)
+		return nil, fmt.Errorf("the credential %s has a password and no key hosts, so nothing was sent: add the key hosts to it with the servers the login is for, such as db.example.com:%d, or * for any server", c.Credential, c.Port)
 	case !l.has(c.Host, c.Port):
-		return fmt.Errorf("config: the server %s is not one of those the credential %s is for (its key hosts): no connection was made", net.JoinHostPort(c.Host, itoa(c.Port)), c.Credential)
+		return nil, fmt.Errorf("config: the server %s is not one of those the credential %s is for (its key hosts): no connection was made", net.JoinHostPort(c.Host, itoa(c.Port)), c.Credential)
 	case c.TLSServerName != "" && sameHost(c.TLSServerName) != sameHost(c.Host) && !l.names(c.TLSServerName):
-		return fmt.Errorf("config: tlsServerName is neither the config's host nor one of the servers the credential %s is for (its key hosts): no connection was made", c.Credential)
+		return nil, fmt.Errorf("config: tlsServerName is neither the config's host nor one of the servers the credential %s is for (its key hosts): no connection was made", c.Credential)
 	}
 	if l.any {
 		log("WARNING: the key hosts of the credential %s has *: whoever edits the Pipeline can have its login sent to any server", c.Credential)
 	}
-	return nil
+	return l, nil
 }
 
 func parseHostEntry(e string) (hostEntry, bool) {

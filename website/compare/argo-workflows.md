@@ -11,7 +11,7 @@ The differences are in what happens between steps and when a machine goes away.
 |---|---|---|
 | Data between steps | records stream while both steps run | parameters, and artifacts a step saves to object storage when it ends |
 | A step loses its machine | the node is replaced and goes on | the step is retried by its retry strategy |
-| Ready-made steps | 41 rills with typed config forms | templates you write or share yourself |
+| Ready-made steps | 43 rills with typed config forms | templates you write or share yourself |
 | Cloud credentials | short-lived, minted per node by a broker | what you configure for the pods |
 | Run history | kept in your bucket, queried in SQL | workflow objects, with an optional archive in a database |
 | Try it | one command with Docker | needs a cluster first |

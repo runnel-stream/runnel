@@ -1,6 +1,6 @@
 {
   "name": "s3-write",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "sink",
   "title": "S3 write",
   "description": "Writes its whole input to one Amazon S3 object.",

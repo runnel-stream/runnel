@@ -23,7 +23,8 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags=-s -
     ./rills/http ./rills/gcs-read ./rills/gcs-list ./rills/gcs-write ./rills/queue-push \
     ./rills/zip-list ./rills/zip-read ./rills/s3-read ./rills/s3-list ./rills/s3-write \
     ./rills/sql ./rills/shell ./rills/slack ./rills/sftp ./rills/pytorch ./rills/dbt \
-    ./rills/email ./rills/elasticsearch ./rills/clickhouse
+    ./rills/email ./rills/elasticsearch ./rills/clickhouse \
+    ./rills/sqs ./rills/pubsub
 
 # The binaries live outside /runnel, where the operator mounts a node pod's
 # shared volume (the shim and the config).
@@ -176,6 +177,16 @@ FROM gcr.io/distroless/static:nonroot AS clickhouse
 COPY --from=build /out/clickhouse /usr/local/bin/clickhouse
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/clickhouse"]
+
+FROM gcr.io/distroless/static:nonroot AS sqs
+COPY --from=build /out/sqs /usr/local/bin/sqs
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/sqs"]
+
+FROM gcr.io/distroless/static:nonroot AS pubsub
+COPY --from=build /out/pubsub /usr/local/bin/pubsub
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/pubsub"]
 
 FROM gcr.io/distroless/static:nonroot AS sftp
 COPY --from=build /out/sftp /usr/local/bin/sftp

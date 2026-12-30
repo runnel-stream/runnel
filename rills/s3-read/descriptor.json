@@ -1,6 +1,6 @@
 {
   "name": "s3-read",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "source",
   "title": "S3 read",
   "description": "Writes the content of Amazon S3 objects, one after another.",

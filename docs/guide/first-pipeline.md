@@ -45,7 +45,7 @@ waits for its end:
 
 ```text
 Environment dev of project demo made; waiting until it is Ready
-Rill js@0.2.0 installed
+Rill js@0.2.1 installed
 Rill json-csv@0.1.1 installed
 Pipeline first-pipeline applied
 

@@ -24,8 +24,9 @@ const CredentialsDir = "/runnel/credentials"
 
 // The databases.
 const (
-	driverPostgres = "postgres"
-	driverMySQL    = "mysql"
+	driverPostgres  = "postgres"
+	driverMySQL     = "mysql"
+	driverSQLServer = "sqlserver"
 )
 
 // The modes.
@@ -102,11 +103,11 @@ var (
 // check validates c and fills in its defaults.
 func (c *config) check() error {
 	switch c.Driver {
-	case driverPostgres, driverMySQL:
+	case driverPostgres, driverMySQL, driverSQLServer:
 	case "":
-		return errors.New("config: driver is required: postgres or mysql")
+		return errors.New("config: driver is required: postgres, mysql or sqlserver")
 	default:
-		return fmt.Errorf("config: driver %q is not postgres or mysql", c.Driver)
+		return fmt.Errorf("config: driver %q is not postgres, mysql or sqlserver", c.Driver)
 	}
 	if err := c.checkConnection(); err != nil {
 		return err
@@ -143,8 +144,11 @@ func (c *config) checkConnection() error {
 		}
 		if c.Port == 0 {
 			c.Port = 5432
-			if c.Driver == driverMySQL {
+			switch c.Driver {
+			case driverMySQL:
 				c.Port = 3306
+			case driverSQLServer:
+				c.Port = sqlserverPort
 			}
 		}
 	}
@@ -158,7 +162,15 @@ func (c *config) checkConnection() error {
 	if strings.ContainsAny(c.TLSServerName, " \t\r\n,/") {
 		return fmt.Errorf("config: tlsServerName %q is not a host name or address", c.TLSServerName)
 	}
+	if c.Driver == driverSQLServer {
+		if err := c.checkSQLServer(); err != nil {
+			return err
+		}
+	}
 	for k, v := range c.ConnectionParams {
+		if c.Driver == driverSQLServer {
+			break // checked: they are the driver's, not the session's
+		}
 		if !settingRE.MatchString(k) {
 			return fmt.Errorf("config: connectionParams: %q is not a setting's name", k)
 		}
@@ -260,6 +272,9 @@ func (c *config) checkWrite() error {
 	if c.OnConflict == conflictUpdate && len(c.KeyColumns) == 0 {
 		return errors.New("config: keyColumns is required with onConflict update")
 	}
+	if c.OnConflict == conflictIgnore && len(c.KeyColumns) == 0 && c.Driver == driverSQLServer {
+		return errors.New("config: keyColumns is required with onConflict ignore when the driver is sqlserver")
+	}
 	if c.OnConflict == conflictError && len(c.KeyColumns) > 0 {
 		return errors.New("config: keyColumns is for onConflict ignore or update")
 	}
@@ -321,8 +336,10 @@ type secrets struct {
 	// The operator's yes to a login without TLS, and to one with TLS to a
 	// server that is not checked.
 	allowPlaintext, allowUnverifiedTLS bool
-	// hosts is read for a dsn when the config has a tlsServerName; nil when
-	// the credential has none.
+	// hosts are the servers a password is for. For a dsn they are read only
+	// where they matter: when the config has a tlsServerName, and for SQL
+	// Server, which can send a login on to another server; nil when the
+	// credential has none.
 	hosts *hostList
 }
 
@@ -348,11 +365,14 @@ func (c *config) readSecrets(dir string, log func(string, ...any)) (secrets, err
 		if sec.dsn, err = readSecret(dir, c.Credential, "dsn"); err != nil {
 			return secrets{}, fmt.Errorf("%w; without host in the config the connection comes from the key dsn", err)
 		}
-		if c.TLSServerName != "" {
+		if c.TLSServerName != "" || c.Driver == driverSQLServer {
 			if sec.hosts, err = c.readHosts(dir); err != nil {
 				return secrets{}, err
 			}
-			if sec.hosts != nil && sec.hosts.any {
+			if sec.hosts != nil && sec.hosts.any && c.Driver == driverSQLServer {
+				log("WARNING: the key hosts of the credential %s has *: the server in its dsn can send the login on to any other server", c.Credential)
+			}
+			if sec.hosts != nil && sec.hosts.any && c.TLSServerName != "" {
 				log("WARNING: the key hosts of the credential %s has *: whoever edits the Pipeline can choose the name its server's certificate is checked for", c.Credential)
 			}
 		}
@@ -361,7 +381,7 @@ func (c *config) readSecrets(dir string, log func(string, ...any)) (secrets, err
 	if sec.password, err = readSecret(dir, c.Credential, "password"); err != nil {
 		return secrets{}, err
 	}
-	if err := c.checkHosts(dir, log); err != nil {
+	if sec.hosts, err = c.checkHosts(dir, log); err != nil {
 		return secrets{}, err
 	}
 	if err := c.checkWeakTLS(sec); err != nil {

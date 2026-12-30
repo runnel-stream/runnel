@@ -1,6 +1,6 @@
-// Command sql is the sql rill: it runs SQL on a PostgreSQL or MySQL
-// database. Mode query writes a query's result rows, lookup runs a query
-// for each input row, and write inserts the input rows into a table.
+// Command sql is the sql rill: it runs SQL on a PostgreSQL, MySQL or SQL
+// Server database. Mode query writes a query's result rows, lookup runs a
+// query for each input row, and write inserts the input rows into a table.
 package main
 
 import (
@@ -52,7 +52,7 @@ func main() {
 	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	code := run(ctx, options{configPath: rill.ConfigPath, credentialsDir: CredentialsDir,
-		open: map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL}}, os.Stdin, os.Stdout, os.Stderr)
+		open: map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL, driverSQLServer: openSQLServer}}, os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }

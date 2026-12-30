@@ -132,12 +132,12 @@ func TestRecipes(t *testing.T) {
 		require.True(t, ok, name)
 		r.install(ctx, rec.Rills...)
 	}
-	r.install(ctx, "sql@0.1.3", "kafka@0.1.3", "elasticsearch@0.1.1") // the checks' own nodes
+	r.install(ctx, "sql@0.1.4", "kafka@0.1.3", "elasticsearch@0.1.1") // the checks' own nodes
 
 	db := obj{"driver": "postgres", "credential": "shop-db", "host": pgHost, "database": "shop", "user": "postgres", "tls": "disable"}
 	query := func(name, sql string) []obj {
 		r.apply(ctx, chain(name,
-			obj{"id": "q", "rill": "sql@0.1.3", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query", "query": sql})}))
+			obj{"id": "q", "rill": "sql@0.1.4", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query", "query": sql})}))
 		return r.rows(ctx, r.run(ctx, name, nil), "q")
 	}
 	query("make-orders", `CREATE TABLE orders (id bigint PRIMARY KEY, customer text, total numeric(12,2), status text, updated_at timestamptz, created_at timestamptz)`)

@@ -690,7 +690,7 @@ func TestStaticRillEnvIsGuarded(t *testing.T) {
 		creds   []v1alpha1.ResolvedCredential
 		guarded bool
 	}{
-		"rill with a static credential": {"sql@0.1.3", static, true},
+		"rill with a static credential": {"sql@0.1.4", static, true},
 		"rill with a cloud credential":  {"gcs-read@0.1.1", []v1alpha1.ResolvedCredential{{Kind: "gcp", Credential: "g"}}, false},
 		"rill without a credential":     {"http@0.1.3", nil, false},
 		"image with a static need":      {"", static, false},

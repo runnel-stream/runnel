@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"cloud.google.com/go/auth/httptransport"
 	"cloud.google.com/go/bigquery"
 	"google.golang.org/api/googleapi"
+
+	"runnel.stream/runnel/rills/internal/rill"
 )
 
 // limits bound the waiting for Google. BigQuery's client bounds nothing: it
@@ -66,6 +69,11 @@ func (t tokens) Token(ctx context.Context) (*auth.Token, error) {
 // first token at once, so that a node without one fails before it reads its
 // input.
 func authorized(ctx context.Context, l limits) (*http.Client, error) {
+	// The author of the Pipeline sets the env: with the operator's
+	// credential it must not name a key file or another server.
+	if gone, _ := rill.PinCloudEnv(); len(gone) > 0 {
+		fmt.Fprintf(os.Stderr, "WARNING: the node has a gcp credential, so these variables of its env are not used: %s\n", strings.Join(gone, ", "))
+	}
 	found, err := credentials.DetectDefault(&credentials.DetectOptions{Scopes: []string{bigquery.Scope}})
 	if err != nil {
 		return nil, tokenError{tokenReason(err)}

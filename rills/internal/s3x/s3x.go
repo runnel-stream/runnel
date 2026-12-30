@@ -22,11 +22,17 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+
+	"runnel.stream/runnel/rills/internal/rill"
 )
 
 // endpointEnv is the SDK's own variable for another S3 endpoint. The SDK
 // reads it itself; the tests set it to reach s3fake.
 const endpointEnv = "AWS_ENDPOINT_URL_S3"
+
+// testEndpoint is the server the package's own tests send a node with the
+// shim's credential to: its environment cannot name one.
+var testEndpoint string
 
 // Option changes the client New makes.
 type Option func(*options)
@@ -53,11 +59,15 @@ const imdsDisabled = 1
 // AWS_DEFAULT_REGION. Credentials come from the SDK's default chain, in a
 // pod the endpoint the shim serves (AWS_CONTAINER_CREDENTIALS_FULL_URI).
 // Buckets are addressed by host name, and in the path only when
-// AWS_ENDPOINT_URL_S3 is set.
+// AWS_ENDPOINT_URL_S3 is set. With the shim's credential the environment
+// names no endpoint, config file or authority: see rill.PinCloudEnv.
 func New(ctx context.Context, region string, opts ...Option) (*s3.Client, error) {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
+	}
+	if err := pinEnv(); err != nil {
+		return nil, err
 	}
 	for _, name := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
 		if region == "" {
@@ -85,6 +95,9 @@ func New(ctx context.Context, region string, opts ...Option) (*s3.Client, error)
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
 		o.HTTPClient, unguarded = guard(o.HTTPClient)
 		o.UsePathStyle = os.Getenv(endpointEnv) != ""
+		if testEndpoint != "" {
+			o.BaseEndpoint, o.UsePathStyle = &testEndpoint, true
+		}
 		// Objects without a whole-object checksum are common: no log line
 		// for each.
 		o.DisableLogOutputChecksumValidationSkipped = true
@@ -93,6 +106,19 @@ func New(ctx context.Context, region string, opts ...Option) (*s3.Client, error)
 		return nil, unguarded
 	}
 	return client, nil
+}
+
+// pinEnv keeps a node with its operator's credential from being sent to
+// another endpoint by its environment, and says in the log what it removed.
+func pinEnv() error {
+	gone, err := rill.PinCloudEnv()
+	if err != nil {
+		return err
+	}
+	if len(gone) > 0 {
+		fmt.Fprintf(os.Stderr, "WARNING: the node has an aws credential, so these variables of its env are not used: %s\n", strings.Join(gone, ", "))
+	}
+	return nil
 }
 
 // guard is what New does to the SDK's client (tests let it fail).

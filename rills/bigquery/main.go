@@ -46,6 +46,9 @@ type options struct {
 }
 
 func main() {
+	// The author of the Pipeline sets the env: GODEBUG could make the
+	// program print the credential it sends.
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	code := run(ctx, options{configPath: rill.ConfigPath, limits: defaultLimits}, os.Stdin, os.Stdout, os.Stderr)
 	stop()

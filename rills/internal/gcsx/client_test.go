@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"testing"
 	"time"
 
@@ -116,6 +117,22 @@ func TestRetryPauses(t *testing.T) {
 	for i, want := range []time.Duration{100 * time.Millisecond, 300 * time.Millisecond} {
 		if d := at[i+1].Sub(at[i]); d < want || d > want+600*time.Millisecond {
 			t.Errorf("pause %d: %v, want %v", i+1, d, want)
+		}
+	}
+}
+
+// With the operator's credential the node's env names no emulator and no key
+// file: its author could have the data, or the token, sent elsewhere.
+func TestEnvCannotSteerACredential(t *testing.T) {
+	t.Setenv("GCE_METADATA_HOST", "127.0.0.1:1")
+	t.Setenv("STORAGE_EMULATOR_HOST", "evil.example")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "/dev/stdin")
+	if !gcsx.Configured() {
+		t.Fatal("not configured")
+	}
+	for _, name := range []string{"STORAGE_EMULATOR_HOST", "GOOGLE_APPLICATION_CREDENTIALS"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("%s is still %q", name, v)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"runnel.stream/runnel/rills/internal/bucket"
 	"runnel.stream/runnel/rills/internal/gcsfake"
+	"runnel.stream/runnel/rills/internal/gcsx"
 	"runnel.stream/runnel/rills/internal/s3fake"
 )
 
@@ -130,6 +131,8 @@ func setup(t *testing.T, url string, objects map[string]string) fixture {
 		in["b/"+k] = v
 	}
 	aws, gcs := s3fake.New(t, in), gcsfake.New(t, in)
+	// shield names a metadata server, with which the env's emulator is not used.
+	t.Cleanup(gcsx.AllowTestEmulator())
 	shield(t)
 	at, err := bucket.Parse(url)
 	must(t, err)

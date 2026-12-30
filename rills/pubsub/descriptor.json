@@ -1,0 +1,149 @@
+{
+  "name": "pubsub",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Pub/Sub",
+  "description": "Reads the messages of a Google Cloud Pub/Sub subscription until it has no more, or sends each input row as a message.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "gcp",
+      "scopes": [
+        "https://www.googleapis.com/auth/pubsub"
+      ]
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# pubsub\n\nReads messages of a Google Cloud Pub/Sub subscription, or sends rows to a\ntopic. One node does one of two things, its `mode`:\n\n- `pull`: writes a JSON row per message **until the subscription has no more**,\n  acknowledges the messages, and ends;\n- `publish`: sends each input row as one message. It writes no output.\n\nThe rill is a transform, so both modes need an incoming edge. `pull` does not\nread that input: give it one from any source, such as `inline`. To read a\nsubscription all the time, start the Pipeline with a Schedule.\n\n## Connection\n\n| Field | | |\n|---|---|---|\n| `mode` | `pull` or `publish` | required |\n| `project` | string | the ID of the project that has the subscription or topic; required, unless the name below is a full one |\n| `region` | string | send the requests to the endpoint of this region, such as `europe-west1`; absent: the global endpoint |\n| `timeoutMs` | integer | the time the whole node may take, after which it fails; 0 or absent: no limit |\n\nCredentials come from the node's `gcp` credential (scope\n`https://www.googleapis.com/auth/pubsub`), never from the config. Its service\naccount needs the role **Pub/Sub Subscriber** (`roles/pubsub.subscriber`) on\nthe subscription to pull, or **Pub/Sub Publisher** (`roles/pubsub.publisher`)\non the topic to publish. The rill makes no topic and no subscription.\n\nThe credential's token goes to `pubsub.googleapis.com`, or\n`REGION-pubsub.googleapis.com` with `region`, and to no other host. A redirect\nfails the node. These variables of the node's `env` are not read:\n`PUBSUB_EMULATOR_HOST`, `GOOGLE_APPLICATION_CREDENTIALS`, `HTTPS_PROXY` and\nthe like, `SSL_CERT_FILE` and `SSL_CERT_DIR`. So the rill does not work with\nthe Pub/Sub emulator or behind a proxy.\n\n## Mode pull\n\n| Field | | |\n|---|---|---|\n| `subscription` | string | required: a pull subscription, by its name or as `projects/PROJECT/subscriptions/NAME` |\n| `format` | `text`, `json` or `base64` | how a row holds the data; default `text` |\n| `maxMessages` | integer | stop after so many messages; at most 100000, which 0 or absent is too |\n| `maxSeconds` | integer | stop after so much time of pulling, with what was read; 0 or absent: no limit |\n| `emptyPulls` | integer | stop after so many pulls in a row that give no new message; each waits up to 5 seconds for one; 0 or absent: 3 |\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: orders-to-bucket}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: read\n      rill: pubsub@0.1.0\n      credentials: {gcp: orders-reader}\n      config:\n        mode: pull\n        project: my-project\n        subscription: orders-to-bucket\n        format: json\n        maxMessages: 50000\n    - id: store\n      rill: gcs-write@0.1.3\n      credentials: {gcp: my-data-writer}\n      config: {bucket: my-data, object: orders.ndjson}\n  edges:\n    - {from: start, to: read}\n    - {from: read, to: store}\n```\n\nA row:\n\n```json\n{\"data\":{\"id\":7,\"total\":12.5},\"messageId\":\"11874093120\",\"attributes\":{\"source\":\"shop\"},\"publishTime\":\"2026-12-26T12:00:00.123Z\",\"orderingKey\":null,\"deliveryAttempt\":null}\n```\n\n| Field | |\n|---|---|\n| `data` | the message's data: with `text` a string, with `json` the JSON itself, with `base64` a base64 string. A message without data has `\"\"`, or `null` with `json` |\n| `messageId` | string; unique in the topic |\n| `attributes` | object of strings, `{}` without any |\n| `publishTime` | RFC 3339 string: when Pub/Sub got the message |\n| `orderingKey` | string; `null` without one |\n| `deliveryAttempt` | number: how often the message was delivered, about; `null` if the subscription has no dead-letter topic |\n\n**Data that is not valid JSON fails the node** with `format: json`, and so does\ndata that is not UTF-8 with `text`. The log names the message's ID, never its\ndata. All messages go back to the subscription, so the next Run meets the same\nmessage: change the format, or give the subscription a dead-letter topic.\n\n### Where it ends\n\nIt stops at `maxMessages`, at `maxSeconds`, or once `emptyPulls` pulls in a row\ngave nothing new, whichever comes first. With nothing to read it writes no row\nand succeeds. Pub/Sub does not say where a subscription ends, and a pull can\ncome back empty while there are messages: what this Run misses is for the next\none. If messages arrive all the time, the node goes on until `maxMessages`.\n\nThe node holds the ID of every message until the end, not the message itself:\nabout 50 MB of memory for 100000 messages. An answer to one pull, of up to\n1000 messages, is in memory as a whole; one of more than 64 MiB fails the\nnode.\n\n### When messages are acknowledged\n\nAll messages are acknowledged once, at the very end, after all rows were\nwritten. Until then the node keeps them from being delivered to others: it\nextends their deadline to 2 minutes, every 40 seconds. **Delivery is at least\nonce**, but for one case below: a message can come twice, in two Runs. Within one node a message that\nPub/Sub delivers again is one row; tell repeats in two Runs by `messageId`.\n\n- **A node that fails or is stopped before it acknowledges** gives all\n  messages back, and they are delivered again at once. If its pod is lost\n  without warning, they come again within 2 minutes. A node that is started\n  again sooner does not see them, and leaves them to the next Run.\n- A pull that the node ends itself can cross with a message on its way. That\n  one comes again after the subscription's own acknowledgement deadline.\n- Acknowledging takes one request per 1000 messages. When the first is\n  refused, the node fails and nothing is acknowledged. **When one fails after\n  that, the node succeeds, with a warning in the log**: the rows of messages\n  that are acknowledged would be lost if it failed. The others are delivered\n  again. `timeoutMs` does not end the acknowledging.\n- **If the pod is lost, or the node is stopped, while it acknowledges or\n  before its success is recorded, the messages acknowledged by then are lost\n  to the Run**: its output is thrown away, and Pub/Sub does not deliver them\n  again. That time is mostly a few seconds, but it is there.\n- **Messages are acknowledged when this node is done, not when the Pipeline\n  is.** If a later node fails, a new Run does not read them again.\n\nTo be able to go back in the last two cases, let the subscription keep\nacknowledged messages (`gcloud pubsub subscriptions update NAME\n--retain-acked-messages`), and move it back with no Run going: `gcloud pubsub\nsubscriptions seek NAME --time=2026-12-26T12:00:00Z`. It then delivers all\nmessages published since that time again.\n\nGive the node a subscription of its own: several readers of one subscription\nshare its messages. Two Runs at once share them too, and so do the pods of a\nnode with `parallel`.\n\nWith message ordering on, rows of one ordering key are in their order. While\nmessages of a key wait to be acknowledged, Pub/Sub can hold back the later ones\nof that key. Since the node acknowledges at the end, it may then get only the\nfirst of them, and the next Run the following ones.\n\n## Mode publish\n\n| Field | | |\n|---|---|---|\n| `topic` | string | required: the topic, by its name or as `projects/PROJECT/topics/NAME` |\n| `dataField` | string | the dot path of the value that is the message's data; absent: the whole row, as it is |\n| `dataFormat` | `text` or `base64` | with `base64` the value at `dataField` is base64 text, and the message gets its bytes; default `text` |\n| `attributes` | object of strings | the message's attributes: name to the dot path of the value |\n| `orderingKeyField` | string | the dot path of the ordering key; absent: no key |\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: publish-prices}\nspec:\n  nodes:\n    - id: prices\n      rill: gcs-read@0.1.3\n      credentials: {gcp: my-data-reader}\n      config: {bucket: my-data, object: prices.ndjson}\n    - id: send\n      rill: pubsub@0.1.0\n      credentials: {gcp: prices-publisher}\n      config:\n        mode: publish\n        project: my-project\n        topic: prices\n        region: europe-west1\n        attributes: {shop: shop.id}\n        orderingKeyField: sku\n  edges:\n    - {from: prices, to: send}\n```\n\n- Each line of the input is a message; empty lines are left out.\n- A path's steps are object keys, or array indexes (`items.0.sku`). With a\n  path a row must be JSON and have the field, or the node fails with the\n  line's number.\n- A string is sent as its text, without quotes; numbers, objects and the like\n  as JSON text. That holds for data, attributes and the ordering key. `null` is\n  no data, no such attribute, or no key.\n- A message needs data or an attribute. It may have 10 MB (10000000 bytes)\n  with its attributes and key, an attribute's value 1024 bytes, and an\n  ordering key 1024 bytes. A row beyond that fails the node with the line's\n  number.\n- Rows are sent in requests of up to 1000 messages or 10 MB, one request after\n  another. A request that is not full goes after about a second.\n- Messages of one ordering key are published in the order of the rows.\n  Readers get them in order if their subscription has message ordering on.\n  Set `region` then: Pub/Sub keeps the order for messages published in one\n  region.\n\nThe node succeeds once Pub/Sub has taken every message, and fails at the first\nrequest it refuses. What was sent before a failure stays in the topic. **A node\nthat is started again sends all rows again**, and a request whose answer was\nlost is sent again too, so a message can be in the topic twice, with two IDs.\nLet readers drop repeats, by an attribute of your own for example.\n\n## Failures\n\nA request that fails for a passing reason (HTTP 408, 409, 429, 499 or 5xx, or\na broken connection) is sent again, with growing pauses, for up to a minute.\nAny other failure ends the node (exit 1), with the HTTP status and Google's\nown error, such as `HTTP 403 PERMISSION_DENIED`; only extending a deadline and\nacknowledging can go on with a warning. Data, attributes and the token are\nnever logged.\n\nThe node is `atomic` by default: its output is passed on once it succeeds.\nLeave it so for `pull`, since a node started again gets other messages.\n\n## Not supported\n\nPush, BigQuery and Cloud Storage subscriptions, making topics and\nsubscriptions, schemas (a message of a topic with a schema is passed on as it\nis), and streaming pull.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode"
+    ],
+    "properties": {
+      "mode": {
+        "title": "Mode",
+        "description": "Pull writes a row per message until the subscription has no more; publish sends each input row as a message.",
+        "enum": [
+          "pull",
+          "publish"
+        ],
+        "x-enumTitles": [
+          "Read messages",
+          "Send rows"
+        ]
+      },
+      "project": {
+        "title": "Project",
+        "description": "The ID of the project that has the subscription or topic; not needed with a full name such as projects/my-project/topics/orders.",
+        "type": "string",
+        "maxLength": 100
+      },
+      "region": {
+        "title": "Region",
+        "description": "Send the requests to the endpoint of this region, such as europe-west1; absent: the global endpoint.",
+        "type": "string",
+        "pattern": "^[a-z]+-[a-z]+[0-9]+$",
+        "maxLength": 42
+      },
+      "timeoutMs": {
+        "title": "Timeout",
+        "description": "The time the whole node may take, in milliseconds, after which it fails; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "subscription": {
+        "title": "Subscription",
+        "description": "Mode pull: the subscription's name; give the node one of its own.",
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9._~+%:/-]+$",
+        "maxLength": 400
+      },
+      "format": {
+        "title": "Format",
+        "description": "Mode pull: how a row holds a message's data; data that is not valid JSON fails the node with json; default text.",
+        "default": "text",
+        "enum": [
+          "text",
+          "json",
+          "base64"
+        ],
+        "x-enumTitles": [
+          "Text",
+          "JSON",
+          "Base64"
+        ]
+      },
+      "maxMessages": {
+        "title": "Maximum messages",
+        "description": "Mode pull: stop after so many messages; 0 or absent: 100000, which is the most.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000,
+        "default": 0
+      },
+      "maxSeconds": {
+        "title": "Maximum time",
+        "description": "Mode pull: stop after so many seconds of pulling, with what was read; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "emptyPulls": {
+        "title": "Empty pulls",
+        "description": "Mode pull: stop after so many pulls in a row without a new message, of up to 5 seconds each; 0 or absent: 3.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000,
+        "default": 0
+      },
+      "topic": {
+        "title": "Topic",
+        "description": "Mode publish: the topic's name; it must exist.",
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9._~+%:/-]+$",
+        "maxLength": 400
+      },
+      "dataField": {
+        "title": "Data field",
+        "description": "Mode publish: the dot path of the value to send; absent: the whole row.",
+        "type": "string"
+      },
+      "dataFormat": {
+        "title": "Data format",
+        "description": "Mode publish: whether the value at dataField is sent as it is, or is base64 text of the bytes to send; default text.",
+        "default": "text",
+        "enum": [
+          "text",
+          "base64"
+        ],
+        "x-enumTitles": [
+          "Text or JSON",
+          "Base64"
+        ]
+      },
+      "attributes": {
+        "title": "Attributes",
+        "description": "Mode publish: the message's attributes, each a name and the dot path of its value.",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "orderingKeyField": {
+        "title": "Ordering key field",
+        "description": "Mode publish: the dot path of the ordering key; absent: no key.",
+        "type": "string"
+      }
+    }
+  }
+}

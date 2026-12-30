@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microsoft/go-mssqldb/msdsn"
+
 	"runnel.stream/runnel/rills/internal/rilltest"
 )
 
@@ -114,6 +116,23 @@ func configured(cfg *config, sec secrets) ([]*tls.Config, error) {
 		}
 		return []*tls.Config{mc.TLS}, nil
 	}
+	if cfg.Driver == driverSQLServer {
+		mc, err := sqlserverConfig(cfg, sec)
+		if err != nil {
+			return nil, err
+		}
+		switch mc.Encryption {
+		case msdsn.EncryptionDisabled:
+			// For a server that insists on TLS.
+			if mc.TLSConfig == nil || mc.TLSConfig.InsecureSkipVerify || mc.TLSConfig.RootCAs != sec.ca {
+				return nil, fmt.Errorf("disable: %+v", mc.TLSConfig)
+			}
+			return []*tls.Config{nil}, nil
+		case msdsn.EncryptionRequired:
+			return []*tls.Config{mc.TLSConfig}, nil
+		}
+		return nil, fmt.Errorf("encryption %d", mc.Encryption)
+	}
 	pc, err := postgresConfig(cfg, sec)
 	if err != nil {
 		return nil, err
@@ -143,7 +162,7 @@ func checkTLS(t *testing.T, name string, got *tls.Config, mode, server string, c
 
 func TestTLSConfig(t *testing.T) {
 	pool := x509.NewCertPool()
-	for _, driver := range []string{driverPostgres, driverMySQL} {
+	for _, driver := range []string{driverPostgres, driverMySQL, driverSQLServer} {
 		for _, mode := range []string{"", tlsDisable, tlsRequire, tlsVerifyFull} {
 			for _, ca := range []*x509.CertPool{nil, pool} {
 				for _, serverName := range []string{"", "db.test"} {
@@ -171,7 +190,7 @@ func TestTLSConfig(t *testing.T) {
 }
 
 func TestTLSOfConnectionString(t *testing.T) {
-	const pg, pgKV, my = "postgres://u:p@h/d", "host=h user=u password=p dbname=d", "u:p@tcp(h:3306)/d"
+	const pg, pgKV, my, ms = "postgres://u:p@h/d", "host=h user=u password=p dbname=d", "u:p@tcp(h:3306)/d", "sqlserver://u:p@h"
 	pool := x509.NewCertPool()
 	for _, tc := range []struct{ driver, tls, dsn, want string }{ // want: a mode, or else an error
 		{driverPostgres, tlsVerifyFull, pg, tlsVerifyFull},
@@ -207,6 +226,23 @@ func TestTLSOfConnectionString(t *testing.T) {
 		{driverMySQL, tlsVerifyFull, my + "?tls=mine", "is not a MySQL connection string"},
 		{driverMySQL, tlsVerifyFull, "u:p@unix(/run/my.sock)/d", "set tlsServerName"},
 		{driverMySQL, tlsDisable, "u:p@unix(/run/my.sock)/d", tlsDisable},
+		{driverSQLServer, tlsVerifyFull, ms, tlsVerifyFull},
+		{driverSQLServer, tlsRequire, ms, tlsRequire},
+		{driverSQLServer, tlsDisable, ms, tlsDisable},
+		{driverSQLServer, tlsVerifyFull, ms + "?TrustServerCertificate=false", tlsVerifyFull},
+		{driverSQLServer, tlsRequire, ms + "?encrypt=true", tlsVerifyFull},
+		{driverSQLServer, tlsDisable, ms + "?Encrypt=Mandatory&trustServerCertificate=false", tlsVerifyFull},
+		{driverSQLServer, tlsDisable, ms + "?encrypt=true&TrustServerCertificate=true", tlsRequire},
+		{driverSQLServer, tlsRequire, ms + "?TrustServerCertificate=yes", tlsRequire},
+		{driverSQLServer, tlsDisable, ms + "?encrypt=disable", tlsDisable},
+		{driverSQLServer, tlsDisable, ms + "?encrypt=false", tlsDisable},
+		{driverSQLServer, tlsVerifyFull, ms + "?encrypt=true&TrustServerCertificate=true", "weaker TLS (require)"},
+		{driverSQLServer, tlsVerifyFull, ms + "?trustservercertificate=1", "weaker TLS (require)"},
+		{driverSQLServer, tlsVerifyFull, ms + "?encrypt=disable", "weaker TLS (disable)"},
+		{driverSQLServer, tlsRequire, ms + "?encrypt=optional", "weaker TLS (disable)"},
+		{driverSQLServer, tlsVerifyFull, ms + "?encrypt=strict", "TDS 8"},
+		{driverSQLServer, tlsVerifyFull, ms + "?encrypt=maybe", "is not true, false or disable"},
+		{driverSQLServer, tlsVerifyFull, ms + "?certificate=/x.pem", "key ca"},
 	} {
 		name := fmt.Sprintf("tls %s, %s", tc.tls, tc.dsn)
 		ca := pool
@@ -266,12 +302,21 @@ func tlsServer(t *testing.T, driver string, cert tls.Certificate) (port int, han
 			if driver == driverMySQL {
 				_, _ = c.Write(mysqlGreeting)
 				_, err = io.ReadFull(c, make([]byte, 4+32))
+			} else if driver == driverSQLServer {
+				err = tdsPrelogin(c, 1)
 			} else if _, err = io.ReadFull(c, make([]byte, 8)); err == nil {
 				_, err = c.Write([]byte("S"))
 			}
 			if err == nil {
-				tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{cert}})
+				var under net.Conn = c
+				if driver == driverSQLServer {
+					under = &tdsHandshake{Conn: c, wrapped: true}
+				}
+				tc := tls.Server(under, &tls.Config{Certificates: []tls.Certificate{cert}, MaxVersion: tls.VersionTLS12})
 				if err = tc.Handshake(); err == nil {
+					if h, ok := under.(*tdsHandshake); ok {
+						h.wrapped = false
+					}
 					// The client's alert, if it refused the certificate; else
 					// its first packet.
 					_, err = tc.Read(make([]byte, 1))
@@ -289,7 +334,7 @@ func tlsServer(t *testing.T, driver string, cert tls.Certificate) (port int, han
 func TestCertificateIsVerified(t *testing.T) {
 	ca, other := newCA(t, "SECRETNAME ca"), newCA(t, "SECRETNAME ca")
 	good, old := ca.server(time.Now().Add(time.Hour)), ca.server(time.Now().Add(-time.Hour))
-	for _, driver := range []string{driverPostgres, driverMySQL} {
+	for _, driver := range []string{driverPostgres, driverMySQL, driverSQLServer} {
 		for name, tc := range map[string]struct {
 			cert    tls.Certificate
 			ca, cfg string
@@ -310,7 +355,7 @@ func TestCertificateIsVerified(t *testing.T) {
 				files["db/ca"] = tc.ca
 			}
 			var out, errb bytes.Buffer
-			code := run(context.Background(), options{open: map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL},
+			code := run(context.Background(), options{open: realDrivers,
 				configPath: rilltest.Config(t, fmt.Sprintf(`{"driver":%q,"credential":"db","mode":"query","query":"Q","host":"127.0.0.1","port":%d,"database":"d","user":"u"%s}`,
 					driver, port, tc.cfg)),
 				credentialsDir: creds(t, files)}, nil, &out, &errb)

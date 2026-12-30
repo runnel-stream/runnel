@@ -1,0 +1,172 @@
+{
+  "name": "sqs",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Amazon SQS",
+  "description": "Reads the messages of an Amazon SQS queue until it is empty, or sends each input row as a message.",
+  "network": true,
+  "needs": [
+    {
+      "kind": "aws",
+      "name": "SQS queue",
+      "permissions": {
+        "actions": [
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:ChangeMessageVisibility",
+          "sqs:SendMessage",
+          "sqs:GetQueueUrl"
+        ],
+        "resources": [
+          "*"
+        ]
+      }
+    }
+  ],
+  "recovery": "atomic",
+  "input": {},
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# sqs\n\nReads messages of an Amazon SQS queue, or sends rows to one. One node does\none of two things, its `mode`:\n\n- `receive`: writes a JSON row per message **until the queue is empty**,\n  deletes the messages, and ends;\n- `send`: sends each input row as one message. It writes no output.\n\nThe rill is a transform, so both modes need an incoming edge. `receive` does\nnot read that input: give it one from any source, such as `inline`. To read a\nqueue all the time, start the Pipeline with a Schedule.\n\n## The queue\n\n| Field | | |\n|---|---|---|\n| `mode` | `receive` or `send` | required |\n| `queueUrl` | string | the queue's URL, `https://sqs.<region>.amazonaws.com/<account>/<name>`; this or `queue` is required |\n| `queue` | string | the queue's name, which is looked up in `region` |\n| `accountId` | string | with `queue`: the 12 digits of the account that owns it; default the credential's |\n| `region` | string | the queue's region; with `queue` required, or else `AWS_REGION` or `AWS_DEFAULT_REGION` is taken; with `queueUrl` it may be left out |\n| `timeoutMs` | integer | the time the whole node may take, after which it fails; 0 or absent: no limit |\n\nA queue whose name ends in `.fifo` is a FIFO queue; any other is a standard\nqueue. `queueUrl` must have a host that is SQS's own in an AWS region: also\nthe ones of China (`.amazonaws.com.cn`), FIPS (`sqs-fips.`) and dual-stack\n(`.api.aws`). Any other host fails the node before it sends anything.\n\nCredentials come only from the node's `aws` credential. The rill does not read\nendpoints, profiles, keys, config files, authorities (`AWS_CA_BUNDLE`,\n`SSL_CERT_FILE`) or proxies from the node's `env`, and it does not use the\nrole of the machine it runs on. A network where SQS can only be reached\nthrough a proxy is not supported.\n\n## Mode receive\n\n| Field | | |\n|---|---|---|\n| `maxMessages` | integer | stop after so many messages, at most 100000; 0 or absent: 10000 |\n| `maxSeconds` | integer | stop reading after so many seconds, at most 36000; 0 or absent: 300 |\n| `emptyPolls` | integer | how many empty answers in a row mean that the queue is empty; each waits 5 seconds for a message; 0 or absent: 2 |\n| `format` | `text` or `json` | how a row holds the body; default `text`, a string |\n| `delete` | `end`, `batch` or `never` | when messages are deleted; default `end` |\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: orders-to-bucket}\nspec:\n  nodes:\n    - id: start\n      rill: inline@0.1.1\n      config: {value: go}\n    - id: read\n      rill: sqs@0.1.0\n      credentials: {aws: my-queues}\n      config:\n        mode: receive\n        queueUrl: https://sqs.eu-west-1.amazonaws.com/123456789012/orders\n        format: json\n        maxMessages: 50000\n    - id: store\n      rill: s3-write@0.1.1\n      credentials: {aws: my-data-writer}\n      config: {bucket: my-data, key: orders.ndjson, region: eu-west-1}\n  edges:\n    - {from: start, to: read}\n    - {from: read, to: store}\n```\n\nA row:\n\n```json\n{\"messageId\":\"5fea7756-0ea4-451a-a703-a558b933e274\",\"sentAt\":\"2026-12-26T12:00:00.123Z\",\"receiveCount\":1,\"body\":{\"id\":7,\"total\":12.5},\"attributes\":{\"source\":\"shop\"}}\n```\n\n| Field | |\n|---|---|\n| `messageId` | the id SQS gave the message |\n| `sentAt` | when it was sent, in UTC |\n| `receiveCount` | how often it was received so far, this time included; SQS calls the number approximate |\n| `body` | the body as a string, or with `format: json` the JSON it holds |\n| `attributes` | the message attributes, `{}` without any. Strings and numbers are strings; a binary one is `{\"base64\": \"...\"}` |\n| `groupId`, `deduplicationId`, `sequenceNumber` | only where the message has them, as in a FIFO queue |\n\n- **A body that is not valid JSON fails the node** with `format: json`. The\n  log has the message's id, never its body. Nothing is deleted, so the next\n  Run meets the same message: change the format, or give the queue a\n  dead-letter queue, to which SQS moves a message that was received too often.\n- A standard queue has no order, and it may give a message twice, also within\n  one Run. `messageId` is the same then.\n\n### When messages are deleted\n\nWith `delete: end` all messages are deleted at the very end, after all rows\nwere written. A node that fails or is stopped before that deletes nothing,\nand the messages are read again later: **delivery is at least once**, so a\nmessage can come twice, with the exception below.\n\n- **The rows of a deleted message can be lost.** SQS cannot give back a\n  deleted message, and a node's output counts only once the node has\n  succeeded. If its pod is lost, or it is stopped, after the deletion has\n  begun and before the node is done, the output is thrown away and the\n  messages deleted so far are gone. The time for that is short, and shorter\n  with a lower `maxMessages`: one request deletes 10.\n- **Messages are deleted when this node is done, not when the Pipeline is.**\n  If a later node fails, a new Run does not read those messages again.\n- If SQS refuses the first deletion, the node fails and nothing is lost. When\n  some messages are deleted already, the node does not fail for the others:\n  it succeeds, with a warning in the log, and those come again. `timeoutMs`\n  does not end a deletion that has begun.\n\nWhile the node holds messages they are hidden from other consumers, until 10\nminutes after `maxSeconds` would be over, whatever the visibility timeout of\nthe queue is. If the node holds them longer, since what reads its output is\nslow, another consumer can receive them too. A node that fails or is stopped\nshows them again, for up to 30 seconds after a failure and 5 after a stop; the\nrest, and all of them when the pod is lost, stay hidden for that time. **A Run\nin that time does not find them** and succeeds without them, and so does the\nsame node when it is started again. Lower `maxSeconds` to shorten it.\n\nEach time a message is received counts for the queue's dead-letter queue, also\nwhen the node then fails.\n\n- `delete: batch` deletes each batch of up to 10 messages once its rows are\n  written to the node's output. If the node fails or is stopped later, the\n  rows of the messages deleted before are lost with its output.\n- `delete: never` deletes nothing and shows all messages again at the end.\n  The next Run reads the same ones.\n\n**From a FIFO queue `delete: end` reads at most one batch, up to 10 messages,\nof each message group per Run.** SQS gives no more messages of a group while\nsome are received and not deleted. Rows of one group are in their order. Use\n`delete: batch` to read more, if losing rows with a failed node is acceptable.\n\nWithout more messages the node ends about `emptyPolls` times 5 seconds after\nthe last one. It does not hold messages in memory, only the receipt handle of\neach, which SQS needs to delete it.\n\n## Mode send\n\n| Field | | |\n|---|---|---|\n| `bodyField` | string | dot path of the value to send, such as `order.text`; absent: the whole row, as it is |\n| `groupIdField` | string | dot path of the message group id; required for a FIFO queue |\n| `deduplicationIdField` | string | dot path of the deduplication id; only for a FIFO queue |\n| `delaySeconds` | integer | hide each message for so long, up to 900; 0 or absent: the queue's own delay. Not for a FIFO queue |\n| `attributes` | object | message attributes: name to dot path, at most 10 |\n\n```yaml\napiVersion: runnel.stream/v1alpha1\nkind: Pipeline\nmetadata: {name: publish-orders}\nspec:\n  nodes:\n    - id: orders\n      rill: s3-read@0.1.1\n      credentials: {aws: my-data-reader}\n      config: {bucket: my-data, key: orders.ndjson, region: eu-west-1}\n    - id: send\n      rill: sqs@0.1.0\n      credentials: {aws: my-queues}\n      config:\n        mode: send\n        queue: orders.fifo\n        region: eu-west-1\n        groupIdField: customer.id\n        deduplicationIdField: id\n        attributes: {kind: type}\n  edges:\n    - {from: orders, to: send}\n```\n\n- Each line of the input is a message; empty lines are left out. With any of\n  the path fields a row must be valid JSON. A path's steps are object keys, or\n  array indexes (`items.0.name`).\n- A string is sent as its text, without quotes; anything else as JSON. A row\n  without a value, or with `null`, at `bodyField`, `groupIdField` or\n  `deduplicationIdField` fails the node with the line's number. An attribute\n  without a value is left out of that message.\n- An attribute is of the type Number when the value is a number, else String.\n- A message may have 1 MiB (1,048,576 bytes), its attributes' names, types\n  and values included, or less if the queue's `MaximumMessageSize` is lower.\n  A larger one fails the node with the line's number. So does an empty body,\n  or one with a character SQS does not take: control characters other than\n  tab and line ends, U+FFFE and U+FFFF.\n- Messages go out in requests of up to 10 and up to 1 MiB together, one\n  request after another. A request is sent when it is full or the input ends.\n\nThe node succeeds once SQS has taken every message. A message of a request\nthat is refused for a passing reason is sent again, up to 5 times in all; any\nother refusal fails the node with the line's number and SQS's code. What was\nsent before a failure stays in the queue. **A node that is started again sends\nall rows again**, and a request whose answer was lost is repeated:\n\n- in a standard queue those messages are there twice, so let consumers drop\n  repeats, by an id in the body for example;\n- a FIFO queue drops a message whose deduplication id it has seen in the last\n  5 minutes. A later repeat is a new message. Without `deduplicationIdField`\n  the queue needs content-based deduplication, which takes the body for the\n  id: two equal rows within 5 minutes are then one message.\n\nMessages of one group keep the order of the rows. The exception is a message\nthat is sent again since SQS refused it alone: it comes after the others of\nits request.\n\nA standard queue takes `groupIdField` too, for fair queues.\n\n## Permissions\n\nThe session policy of the credential allows `sqs:ReceiveMessage`,\n`sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`, `sqs:SendMessage` and\n`sqs:GetQueueUrl`. Those cover the batch requests too. `receive` needs the\nfirst three, `send` only `sqs:SendMessage`, and `queue` in place of `queueUrl`\nalso `sqs:GetQueueUrl`: the role behind the credential needs no more. A queue\nencrypted with a customer KMS key also needs `kms:Decrypt`, and to send\n`kms:GenerateDataKey`: list all actions in the node's own `needs`, which\nreplace the rill's.\n\n## Failures\n\nA failure (exit 1) has SQS's error code and message, such as\n`QueueDoesNotExist`. Bodies and attributes are never logged. A request that\nfails for a passing reason is tried up to 5 times.\n\nThe node is `atomic` by default: its output is passed on once it succeeds.\nLeave it so for `receive`, since a node started again reads other messages.\n\n## Not supported\n\nMaking, purging and changing queues, binary attributes when sending, and\nbodies that the extended client library keeps in S3: the row then has the\npointer to the object.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode"
+    ],
+    "properties": {
+      "mode": {
+        "title": "Mode",
+        "description": "Receive writes a row per message until the queue is empty, and deletes the messages; send sends each input row as a message.",
+        "enum": [
+          "receive",
+          "send"
+        ],
+        "x-enumTitles": [
+          "Read messages",
+          "Send rows"
+        ]
+      },
+      "queueUrl": {
+        "title": "Queue URL",
+        "description": "The queue's URL, https://sqs.<region>.amazonaws.com/<account>/<name>; this or the queue's name is required.",
+        "type": "string",
+        "minLength": 1
+      },
+      "queue": {
+        "title": "Queue",
+        "description": "The queue's name, in place of its URL; it is looked up in the region.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "accountId": {
+        "title": "Account",
+        "description": "With a queue's name: the 12 digits of the AWS account that owns it; absent: the credential's account.",
+        "type": "string",
+        "minLength": 12,
+        "maxLength": 12
+      },
+      "region": {
+        "title": "Region",
+        "description": "The queue's AWS region, required with a queue's name; absent: the one in the queue's URL, else AWS_REGION, else AWS_DEFAULT_REGION.",
+        "type": "string",
+        "minLength": 1
+      },
+      "timeoutMs": {
+        "title": "Timeout",
+        "description": "The time the whole node may take, in milliseconds, after which it fails; 0 or absent: no limit.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "maxMessages": {
+        "title": "Maximum messages",
+        "description": "Mode receive: stop after so many messages; 0 or absent: 10000.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000,
+        "default": 10000
+      },
+      "maxSeconds": {
+        "title": "Maximum time",
+        "description": "Mode receive: stop reading after so many seconds, with what was read; 0 or absent: 300. Messages of a lost node stay hidden for this time and 10 minutes.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 36000,
+        "default": 300
+      },
+      "emptyPolls": {
+        "title": "Empty answers",
+        "description": "Mode receive: how many empty answers in a row, of 5 seconds each, mean that the queue is empty; 0 or absent: 2.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "default": 2
+      },
+      "format": {
+        "title": "Body format",
+        "description": "Mode receive: how a row holds a message's body; a body that is not valid JSON fails the node with json; default text.",
+        "default": "text",
+        "enum": [
+          "text",
+          "json"
+        ],
+        "x-enumTitles": [
+          "Text",
+          "JSON"
+        ]
+      },
+      "delete": {
+        "title": "Delete messages",
+        "description": "Mode receive: at the end, after all rows were written; or each batch after its rows, which a node that fails later loses; or never. Of a FIFO queue, end reads at most one batch of each group. Default end.",
+        "default": "end",
+        "enum": [
+          "end",
+          "batch",
+          "never"
+        ],
+        "x-enumTitles": [
+          "At the end",
+          "After each batch",
+          "Never"
+        ]
+      },
+      "bodyField": {
+        "title": "Body field",
+        "description": "Mode send: dot path of the value to send; absent: the whole row.",
+        "type": "string"
+      },
+      "groupIdField": {
+        "title": "Group id field",
+        "description": "Mode send: dot path of the message group id; required for a FIFO queue.",
+        "type": "string"
+      },
+      "deduplicationIdField": {
+        "title": "Deduplication id field",
+        "description": "Mode send: dot path of the deduplication id, for a FIFO queue; absent: the queue must deduplicate by content.",
+        "type": "string"
+      },
+      "delaySeconds": {
+        "title": "Delay",
+        "description": "Mode send: hide each message for so many seconds, not for a FIFO queue; 0 or absent: the queue's own delay.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 900,
+        "default": 0
+      },
+      "attributes": {
+        "title": "Attributes",
+        "description": "Mode send: message attributes, each name to the dot path of its value; at most 10.",
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

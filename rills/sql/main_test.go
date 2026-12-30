@@ -110,7 +110,7 @@ func runFake(t *testing.T, ctx context.Context, db *fakeDB, cfg string, in io.Re
 	open := func(context.Context, *config, secrets, *scrubber) (database, error) { return db, nil }
 	var out, errb bytes.Buffer
 	code := run(ctx, options{configPath: rilltest.Config(t, cfg), credentialsDir: creds(t, map[string]string{"db/dsn": secret + "\n"}),
-		open: map[string]opener{driverPostgres: open, driverMySQL: open}}, in, &out, &errb)
+		open: map[string]opener{driverPostgres: open, driverMySQL: open, driverSQLServer: open}}, in, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -307,7 +307,7 @@ func TestStatementTimeout(t *testing.T) {
 func TestReadSecrets(t *testing.T) {
 	dir := creds(t, map[string]string{"db/password": secret + "\r\n", "two/password": "a\nb", "empty/password": "\n", "d/dsn": "x"})
 	host := config{Credential: "db", Host: "h"}
-	if s, err := host.readSecrets(dir, t.Logf); err != nil || s != (secrets{password: secret}) {
+	if s, err := host.readSecrets(dir, t.Logf); err != nil || s.hosts == nil || !s.hosts.has("h", 1) || s.password != secret || s.dsn != "" {
 		t.Errorf("%+v, %v", s, err)
 	}
 	if s, err := (&config{Credential: "d"}).readSecrets(dir, t.Logf); err != nil || s != (secrets{dsn: "x"}) {
@@ -355,7 +355,7 @@ func TestDriversErrorsHoldNoSecret(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	drivers := map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL}
+	drivers := realDrivers
 	for driver := range drivers {
 		for name, tc := range map[string]struct{ file, value, conn, want string }{
 			"refused":   {"db/password", "s3cr3t", fmt.Sprintf(`,"host":"127.0.0.1","port":%d,"database":"d","user":"u"`, port), "connecting to 127.0.0.1"},

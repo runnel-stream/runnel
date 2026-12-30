@@ -19,7 +19,7 @@ spec:
             created_at: time
     # A row that the function returns null for is left out.
     - id: mark
-      rill: js@0.2.0
+      rill: js@0.2.1
       config:
         code: |
           function transform(row) {

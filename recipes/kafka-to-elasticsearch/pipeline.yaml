@@ -23,7 +23,7 @@ spec:
     # The document is the message's value. Its _id is the message's place in
     # the topic, so a message that is read twice replaces its own document.
     - id: shape
-      rill: js@0.2.0
+      rill: js@0.2.1
       config:
         code: |
           function transform(row) {

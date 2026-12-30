@@ -1,12 +1,21 @@
 package main
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
 
 // maxPlaceholders is the most placeholders one MySQL statement may have.
 const maxPlaceholders = 65535
+
+// The bounds of one SQL Server statement: the rows of a VALUES list, and the
+// parameters, of which a request may have 2100; two are the statement itself
+// and the list of its parameters' types.
+const (
+	sqlserverMaxRows   = 1000
+	sqlserverMaxParams = 2100 - 2
+)
 
 // insert is what mode write does with each row.
 type insert struct {
@@ -99,5 +108,95 @@ func (ins *insert) mysqlSQL(n int) string {
 		set = []string{k + " = " + k}
 	}
 	b.WriteString(" ON DUPLICATE KEY UPDATE " + strings.Join(set, ", "))
+	return b.String()
+}
+
+// sqlserverRows is how many rows go into one statement of SQL Server.
+func (ins *insert) sqlserverRows() int {
+	return max(1, min(sqlserverMaxRows, sqlserverMaxParams/len(ins.columns)))
+}
+
+// brackets quotes a name, each part of schema.table on its own, as SQL Server
+// does whatever the session's QUOTED_IDENTIFIER.
+func brackets(name string) string {
+	parts := strings.Split(name, ".")
+	for i, p := range parts {
+		parts[i] = "[" + strings.ReplaceAll(p, "]", "]]") + "]"
+	}
+	return strings.Join(parts, ".")
+}
+
+// collationRE is what a collation's name may be: it comes from the server and
+// goes into a statement.
+var collationRE = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+// sqlserverSQL writes n rows with one statement; cols are what the table says
+// of the columns. MERGE refuses a key that comes twice among its rows, so one
+// row of each key is taken: the last one for an update, the first one for
+// ignore, which is what is left when they are written one after another. The
+// server compares the keys, as the key column does.
+func (ins *insert) sqlserverSQL(cols []mssqlColumn, n int) string {
+	names := make([]string, len(ins.columns))
+	for i, c := range ins.columns {
+		names[i] = brackets(c)
+	}
+	list := strings.Join(names, ", ")
+	merge := ins.onConflict != conflictError
+	var values strings.Builder
+	p := 0
+	for i := range n {
+		if i > 0 {
+			values.WriteString(", ")
+		}
+		values.WriteString("(")
+		if merge {
+			values.WriteString(itoa(i) + ", ")
+		}
+		for j := range ins.columns {
+			if j > 0 {
+				values.WriteString(", ")
+			}
+			p++
+			ph := "@p" + itoa(p)
+			if cols[j].cast != "" {
+				ph = "CAST(" + ph + " AS " + cols[j].cast + ")"
+			}
+			values.WriteString(ph)
+		}
+		values.WriteString(")")
+	}
+	if !merge {
+		return "INSERT INTO " + brackets(ins.table) + " (" + list + ") VALUES " + values.String()
+	}
+	var on, part []string
+	for _, k := range ins.keys {
+		q := brackets(k)
+		on = append(on, "t."+q+" = s."+q)
+		if c := cols[slices.Index(ins.columns, k)].collation; collationRE.MatchString(c) {
+			q += " COLLATE " + c
+		}
+		part = append(part, q)
+	}
+	order, source := "ASC", make([]string, len(names))
+	if ins.onConflict == conflictUpdate {
+		order = "DESC"
+	}
+	for i, q := range names {
+		source[i] = "s." + q
+	}
+	// A column written has no - in its name, so these two are never one.
+	const row, nth = "[runnel-row]", "[runnel-nth]"
+	var b strings.Builder
+	b.WriteString("MERGE INTO " + brackets(ins.table) + " WITH (HOLDLOCK) AS t USING (SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY " +
+		strings.Join(part, ", ") + " ORDER BY " + row + " " + order + ") AS " + nth + " FROM (VALUES " + values.String() + ") AS v (" + row + ", " + list + ")) AS r WHERE " +
+		nth + " = 1) AS s ON " + strings.Join(on, " AND "))
+	if set := ins.updated(); ins.onConflict == conflictUpdate && len(set) > 0 {
+		for i, c := range set {
+			q := brackets(c)
+			set[i] = "t." + q + " = s." + q
+		}
+		b.WriteString(" WHEN MATCHED THEN UPDATE SET " + strings.Join(set, ", "))
+	}
+	b.WriteString(" WHEN NOT MATCHED THEN INSERT (" + list + ") VALUES (" + strings.Join(source, ", ") + ");")
 	return b.String()
 }

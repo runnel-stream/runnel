@@ -46,6 +46,9 @@ type prefix struct {
 var limits = gcsx.DefaultLimits
 
 func main() {
+	// The author of the Pipeline sets the env: GODEBUG could make the
+	// program print the credential it sends.
+	rill.CleanStart()
 	ctx, stop := rill.SignalContext()
 	defer stop()
 	os.Exit(run(ctx, rill.ConfigPath, os.Stdout, os.Stderr))

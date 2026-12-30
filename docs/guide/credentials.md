@@ -231,6 +231,23 @@ For `gcp` the shim replaces its own variables above and removes nothing
 else: `GOOGLE_APPLICATION_CREDENTIALS`, when the node sets it, is used
 instead of the Credential.
 
+That is the rule for a program of your own (`python`, `shell`, an image).
+The ready-made rills for S3, Cloud Storage and BigQuery, and `js`, are
+stricter, because the node's `env` is written by whoever edits the Pipeline
+and the Credential is the operator's. When the node has an `aws`
+credential they use no other `AWS_` variable than the region
+(`AWS_REGION`, `AWS_DEFAULT_REGION`) and the retry settings: not
+`AWS_ENDPOINT_URL` or `AWS_ENDPOINT_URL_S3`, not `AWS_CONFIG_FILE`, not
+`AWS_CA_BUNDLE`. When it has a `gcp` credential they do not use
+`GOOGLE_APPLICATION_CREDENTIALS`, an emulator's variable such as
+`STORAGE_EMULATOR_HOST`, or `GOOGLE_CLOUD_UNIVERSE_DOMAIN`. With either
+they trust only the certificate authorities of their image, not
+`SSL_CERT_FILE` or `SSL_CERT_DIR`. The node's log
+names the variables that were not used. Without a credential of that kind
+the variables hold: that is how a node reaches MinIO or another
+S3-compatible store with keys of its own. `sqs` and `pubsub` take nothing
+but the Credential.
+
 Files are replaced atomically and readable by the program's user only; a
 token file whose credential expired is removed.
 

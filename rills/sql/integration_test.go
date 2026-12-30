@@ -24,13 +24,14 @@ import (
 // drop tables named runnel_sqltest_… in:
 //
 //	RUNNEL_SQL_TEST_POSTGRES_DSN=postgres://… RUNNEL_SQL_TEST_MYSQL_DSN='user:password@tcp(…)/…' \
+//	  RUNNEL_SQL_TEST_SQLSERVER_DSN='sqlserver://user:password@…:1433?database=…' \
 //	  go test -tags sqlrill_integration ./rills/sql
 //
-// They connect with tls disable, or as the DSN asks. With
-// RUNNEL_SQL_TEST_POSTGRES_CA or RUNNEL_SQL_TEST_MYSQL_CA, the path of a PEM
-// file, they also connect with verify-full: the server then has TLS with a
+// They connect with tls disable (SQL Server: require), or as the DSN asks.
+// With RUNNEL_SQL_TEST_POSTGRES_CA, RUNNEL_SQL_TEST_MYSQL_CA or
+// RUNNEL_SQL_TEST_SQLSERVER_CA, the path of a PEM file, they also connect with verify-full: the server then has TLS with a
 // certificate of that authority for the DSN's host, and the DSN leaves out
-// sslmode and tls.
+// sslmode, tls and encrypt.
 
 type target struct {
 	t      *testing.T
@@ -49,13 +50,16 @@ func targetOf(t *testing.T, driver, env string) target {
 
 func (g target) runAs(ctx context.Context, file, value, conn, cfg string, in io.Reader) (int, string, string) {
 	g.t.Helper()
+	if g.driver == driverSQLServer { // it always has TLS, with a certificate of its own making
+		return g.runWith(ctx, map[string]string{file: value, "db/allowUnverifiedTLS": "true", "db/hosts": "*"}, `"tls":"require",`+conn+cfg, in)
+	}
 	return g.runWith(ctx, map[string]string{file: value, "db/allowPlaintext": "true", "db/hosts": "*"}, `"tls":"disable",`+conn+cfg, in)
 }
 
 func (g target) runWith(ctx context.Context, files map[string]string, cfg string, in io.Reader) (int, string, string) {
 	g.t.Helper()
 	var out, errb bytes.Buffer
-	code := run(ctx, options{open: map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL},
+	code := run(ctx, options{open: realDrivers,
 		configPath:     rilltest.Config(g.t, fmt.Sprintf(`{"driver":%q,"credential":"db",%s}`, g.driver, cfg)),
 		credentialsDir: creds(g.t, files)}, in, &out, &errb)
 	return code, out.String(), errb.String()
@@ -182,6 +186,133 @@ func TestMySQL(t *testing.T) {
 	testPassword(g, host, port, mc.DBName, mc.User, mc.Passwd, "SELECT 1 AS u")
 }
 
+func TestSQLServer(t *testing.T) {
+	g := targetOf(t, driverSQLServer, "RUNNEL_SQL_TEST_SQLSERVER_DSN")
+	const columns = `id bigint PRIMARY KEY, b bit, ti tinyint, si smallint, i int, n decimal(38,10), mo money, sm smallmoney, r real, f float,
+		c char(3), v varchar(20), nc nchar(3), nv nvarchar(20), tx text, nt ntext, x xml, u uniqueidentifier, d date, tm time, dt datetime, d2 datetime2,
+		sd smalldatetime, dto datetimeoffset, bi binary(2), vb varbinary(max), im image`
+	g.table("runnel_sqltest_types", columns)
+	g.table("runnel_sqltest_copy", columns)
+	row := `{"id":"9007199254740993","b":true,"ti":255,"si":-32768,"i":2147483647,"n":"1234567890123456789012345678.0123456789","mo":"922337203685477.5807","sm":"-214748.3648",` +
+		`"r":0.1,"f":1.5e+30,"c":"a  ","v":"a\"<é","nc":"é  ","nv":"日本 '","tx":"long é","nt":"日本","x":"<a>é</a>","u":"0192d3a4-1b2c-7def-8123-456789abcdef",` +
+		`"d":"2026-12-24","tm":"10:00:00.1234567","dt":"2026-12-24T10:00:00.5Z","d2":"2026-12-24T10:00:00.1234567Z","sd":"2026-12-24T10:01:00Z",` +
+		`"dto":"2026-12-24T08:00:00.1234567Z","bi":"AP8=","vb":"AP8A","im":"AA=="}`
+	g.must(`"mode":"write","table":"runnel_sqltest_types"`, row+"\n"+`{"id":2}`+"\n"+`{"id":3,"n":1.5e2,"mo":1.25,"dto":"2026-12-24T10:00:00+02:00","dt":"2026-12-24","v":5,"b":1,"nv":"","vb":""}`)
+	out := g.sql("SELECT * FROM runnel_sqltest_types WHERE id <> 3 ORDER BY id DESC")
+	nulls := `{"id":2`
+	for _, c := range strings.Fields("b ti si i n mo sm r f c v nc nv tx nt x u d tm dt d2 sd dto bi vb im") {
+		nulls += `,"` + c + `":null`
+	}
+	g.want(out, row+"\n"+nulls+"}\n")
+	g.want(g.sql("SELECT n, mo, dto, dt, v, b, nv, vb FROM runnel_sqltest_types WHERE id = 3"),
+		`{"n":"150.0000000000","mo":"1.2500","dto":"2026-12-24T08:00:00Z","dt":"2026-12-24T00:00:00Z","v":"5","b":true,"nv":"","vb":""}`+"\n")
+	// What query writes, write takes back.
+	g.must(`"mode":"write","table":"dbo.runnel_sqltest_copy"`, out)
+	g.want(g.sql("SELECT * FROM runnel_sqltest_copy ORDER BY id DESC"), out)
+	g.must(`"mode":"write","table":"runnel_sqltest_copy","onConflict":"update","keyColumns":["id"]`, out)
+	g.want(g.sql("SELECT * FROM runnel_sqltest_copy ORDER BY id DESC"), out)
+	g.want(g.sql("SELECT CAST(1 AS rowversion) AS rv, CAST('/1/' AS hierarchyid) AS h, CAST(5 AS sql_variant) AS a, CAST(N'x' AS sql_variant) AS s"),
+		`{"rv":"AAAAAAAAAAE=","h":"WA==","a":5,"s":"x"}`+"\n")
+
+	g.want(g.must(`"mode":"query","query":"SELECT @p1 + 1 AS a, @p2 AS b, @p3 AS c","params":[1, null, "é"]`, ""), `{"a":2,"b":null,"c":"é"}`+"\n")
+	g.want(g.must(`"mode":"lookup","query":"SELECT id FROM runnel_sqltest_types WHERE id IN (SELECT CAST(value AS bigint) FROM OPENJSON(@p1)) ORDER BY id","args":["ids"],"emit":"merged"`,
+		`{"k":1,"ids":[2,4]}`+"\n"+`{"k":2,"ids":[]}`), `{"k":1,"ids":[2,4],"id":2}`+"\n")
+	testWrite(g, "database error 2627: Violation of PRIMARY KEY constraint '…'", "lines 3 to 4: ")
+	testErrors(g, "SELECT CAST('secretvalue' AS int) AS a", "database error 245")
+	testValuesHidden(g, map[string]string{"cast": "245", "range": "8115", "duplicate": "2627", "long": "2628", "date": "241"})
+	for cfg, want := range map[string]string{
+		`"query":"SELECT CAST(@p1 AS int) AS a","params":["SENTINEL"]`:            "245",
+		`"query":"SELECT CAST(@p1 AS decimal(5,2)) AS a","params":["SENTINEL"]`:   "8114",
+		`"query":"SELECT value AS a FROM OPENJSON(@p1)","params":["SENTINEL"]`:    "13609",
+		`"query":"THROW 51000, 'no SENTINEL', 1"`:                                 "51000",
+		`"query":"RAISERROR('no SENTINEL', 16, 1)"`:                               "50000",
+		`"query":"SELECT * FROM runnel_sqltest_none WHERE a = @p1","params":[""]`: "208",
+	} {
+		wantHidden(g, `"mode":"query",`+cfg, "", want)
+	}
+	for cfg, want := range map[string]string{
+		`"mode":"query","query":"SELECT 1"`:                  "column 1 of the result has no name: name it with AS",
+		`"mode":"query","query":"SELECT @p1 AS a, @p2 AS b"`: "the query has 2 placeholders and is given 0 values",
+		`"mode":"write","table":"runnel_sqltest_types","onConflict":"update","keyColumns":["id"],"columns":["id","b"]`: "line 1: the key column id is null",
+	} {
+		if code, _, errb := g.run(cfg, `{"b":true}`); code != 1 || !strings.Contains(errb, want) {
+			t.Errorf("%s: exit %d: %s", cfg, code, errb)
+		}
+	}
+	testSQLServerBatches(g)
+	testVerifyFull(g, "RUNNEL_SQL_TEST_SQLSERVER_CA")
+	testStop(g, "WAITFOR DELAY '00:00:30'")
+
+	mc, err := sqlserverConfig(&config{Credential: "db", TLS: tlsRequire}, secrets{dsn: g.dsn, allowUnverifiedTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := mc.Database
+	if database == "" {
+		database = "master"
+	}
+	testPassword(g, mc.Host, int(mc.Port), database, mc.User, mc.Password, "SELECT 1 AS u")
+	conn := fmt.Sprintf(`"host":%q,"port":%d,"database":%q,"user":%q,"mode":"query","query":"SELECT 1 AS u",`, mc.Host, mc.Port, database, mc.User)
+	for name, tc := range map[string]struct{ key, value, tls, want string }{
+		"not in hosts": {"db/hosts", "db.test", tlsRequire, "is not one of those the credential db is for (its key hosts): no connection was made"},
+		"plain text":   {"db/hosts", "*", tlsDisable, "tls disable sends the login over a connection anyone in the network path can read"},
+		"verify-full":  {"db/hosts", "*", tlsVerifyFull, "certificate was not trusted"},
+	} {
+		if tc.tls == tlsVerifyFull && os.Getenv("RUNNEL_SQL_TEST_SQLSERVER_CA") == "" && net.ParseIP(mc.Host) == nil && mc.Host != "localhost" {
+			continue // it may have a certificate of a public authority
+		}
+		files := map[string]string{"db/password": mc.Password, "db/allowUnverifiedTLS": "true", tc.key: tc.value}
+		if code, _, errb := g.runWith(context.Background(), files, conn+fmt.Sprintf(`"tls":%q`, tc.tls), nil); code != 1 || !strings.Contains(errb, tc.want) {
+			t.Errorf("%s: exit %d: %s", name, code, errb)
+		}
+	}
+}
+
+// testSQLServerBatches writes batches that need several statements.
+func testSQLServerBatches(g target) {
+	g.t.Helper()
+	g.table("runnel_sqltest_many", "k varchar(20) PRIMARY KEY, v nvarchar(20), w int")
+	const count = "SELECT COUNT(*) AS n, SUM(w) AS w FROM runnel_sqltest_many"
+	rows := func(n, w int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `{"k":"k%d","v":"é%d","w":%d}`+"\n", i, i, w)
+		}
+		return b.String()
+	}
+	write := `"mode":"write","table":"runnel_sqltest_many","batchSize":5000`
+	// 3 columns, 699 rows a statement: the third one fails, and takes the
+	// others back with it.
+	code, _, errb := g.run(write, rows(1500, 1)+`{"k":"k0","v":"SENTINEL","w":1}`)
+	if code != 1 || !strings.Contains(errb, "lines 1399 to 1501: database error 2627") || strings.Contains(errb, "SENTINEL") {
+		g.t.Errorf("exit %d: %s", code, errb)
+	}
+	g.want(g.sql("SELECT COUNT(*) AS n FROM runnel_sqltest_many"), `{"n":0}`+"\n")
+	g.must(write, rows(3000, 1))
+	g.want(g.sql(count), `{"n":3000,"w":3000}`+"\n")
+	g.must(write+`,"onConflict":"ignore","keyColumns":["k"]`, rows(3500, 2))
+	g.want(g.sql(count), `{"n":3500,"w":4000}`+"\n")
+	g.must(write+`,"onConflict":"update","keyColumns":["k"]`, rows(3600, 3))
+	g.want(g.sql(count), `{"n":3600,"w":10800}`+"\n")
+	// A key twice in one statement: the last row is kept, or with ignore the
+	// first.
+	g.sql("DELETE FROM runnel_sqltest_many")
+	twice := `{"k":"k","v":"a","w":1}` + "\n" + `{"k":"k","v":"b","w":2}` + "\n"
+	g.must(write+`,"onConflict":"ignore","keyColumns":["k"]`, twice)
+	g.want(g.sql("SELECT * FROM runnel_sqltest_many"), `{"k":"k","v":"a","w":1}`+"\n")
+	g.must(write+`,"onConflict":"update","keyColumns":["k"]`, twice)
+	g.want(g.sql("SELECT * FROM runnel_sqltest_many"), `{"k":"k","v":"b","w":2}`+"\n")
+
+	// The column's collation says that K and k are one key.
+	g.table("runnel_sqltest_fold", "k varchar(20) COLLATE Latin1_General_CI_AS PRIMARY KEY, w int")
+	g.must(`"mode":"write","table":"runnel_sqltest_fold","onConflict":"update","keyColumns":["k"]`, `{"k":"K","w":1}`+"\n"+`{"k":"k","w":2}`)
+	g.want(g.sql("SELECT w FROM runnel_sqltest_fold"), `{"w":2}`+"\n")
+	g.table("runnel_sqltest_identity", "id int IDENTITY PRIMARY KEY, w int")
+	wantHidden(g, `"mode":"write","table":"runnel_sqltest_identity"`, `{"id":1,"w":2}`, "544")
+	g.must(`"mode":"write","table":"runnel_sqltest_identity"`, `{"w":2}`)
+	g.want(g.sql("SELECT w FROM runnel_sqltest_identity"), `{"w":2}`+"\n")
+}
+
 // testValuesHidden makes the server refuse rows for their values: want has
 // the error code of each.
 func testValuesHidden(g target, want map[string]string) {
@@ -297,6 +428,10 @@ func testErrors(g target, stmt, want string) {
 	if g.driver == driverMySQL {
 		count = "expected 0 arguments, got 1" // database/sql's words
 	}
+	two := "database error"
+	if g.driver == driverSQLServer {
+		two = "more than one result"
+	}
 	code, _, errb := g.run(`"mode":"query","query":`+strconv.Quote(stmt), "")
 	if code != 1 || !strings.Contains(errb, want) || strings.Contains(errb, "secretvalue") {
 		g.t.Errorf("%s: exit %d: %s", stmt, code, errb)
@@ -304,7 +439,7 @@ func testErrors(g target, stmt, want string) {
 	for cfg, want := range map[string]string{
 		`"mode":"query","query":"SELECT 1 AS a, 2 AS a"`:                `two columns named "a"`,
 		`"mode":"query","query":"SELECT 1 AS a","params":[1]`:           count,
-		`"mode":"query","query":"SELECT 1 AS a; SELECT 2 AS b"`:         "database error",
+		`"mode":"query","query":"SELECT 1 AS a; SELECT 2 AS b"`:         two,
 		`"mode":"write","table":"runnel_sqltest_none"`:                  "database error",
 		`"mode":"write","table":"runnel_sqltest_types","columns":["q"]`: "database error",
 	} {

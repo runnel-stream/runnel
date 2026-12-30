@@ -1,6 +1,6 @@
 {
   "name": "gcs-list",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "category": "source",
   "title": "GCS list",
   "description": "Writes one JSON row per Google Cloud Storage object under a prefix.",

@@ -405,6 +405,19 @@ func TestContainerCredentials(t *testing.T) {
 	defer shim.Close()
 	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", shim.URL+"/creds")
 	t.Setenv("AWS_CONTAINER_AUTHORIZATION_TOKEN", "bearer-secret")
+	// With the operator's credential the node's env names no endpoint, so
+	// that its author cannot have the signed requests sent elsewhere.
+	var strayed atomic.Int32
+	trap := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { strayed.Add(1) }))
+	defer trap.Close()
+	s3x.SetTestEndpoint(t, os.Getenv("AWS_ENDPOINT_URL_S3"))
+	t.Setenv("AWS_ENDPOINT_URL_S3", trap.URL)
+	t.Setenv("AWS_ENDPOINT_URL", trap.URL)
+	defer func() {
+		if n := strayed.Load(); n != 0 {
+			t.Errorf("%d requests went to the endpoint of the env", n)
+		}
+	}()
 	c, err := s3x.New(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)

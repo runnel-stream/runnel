@@ -1,6 +1,6 @@
 {
   "name": "gcs-write",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "category": "sink",
   "title": "GCS write",
   "description": "Writes its whole input to one Google Cloud Storage object.",

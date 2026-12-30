@@ -3,6 +3,7 @@ package gcsx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,7 +15,9 @@ import (
 	"cloud.google.com/go/storage"
 	"google.golang.org/api/option"
 	"google.golang.org/api/option/internaloption"
+
 	htransport "google.golang.org/api/transport/http"
+	"runnel.stream/runnel/rills/internal/rill"
 )
 
 // ErrNoCredentials says that the environment names no source of Google
@@ -26,6 +29,7 @@ var ErrNoCredentials = errors.New("no Google credentials: give the node a gcp cr
 // emulator that needs none. Without one the client would look for the
 // metadata server of the machine and act as that machine.
 func Configured() bool {
+	pinEnv()
 	for _, name := range []string{"GCE_METADATA_HOST", "GOOGLE_APPLICATION_CREDENTIALS", "STORAGE_EMULATOR_HOST"} {
 		if os.Getenv(name) != "" {
 			return true
@@ -33,6 +37,20 @@ func Configured() bool {
 	}
 	return false
 }
+
+// pinEnv keeps a node with its operator's credential from being sent to an
+// emulator or given a key file by its environment, and says in the log what
+// it removed.
+func pinEnv() {
+	if gone, _ := rill.PinCloudEnv(); len(gone) > 0 {
+		fmt.Fprintf(os.Stderr, "WARNING: the node has a gcp credential, so these variables of its env are not used: %s\n", strings.Join(gone, ", "))
+	}
+}
+
+// AllowTestEmulator lets the environment's emulator hold beside the shim's
+// credential, and returns what undoes it. It is for tests: no program calls
+// it, and nothing in the environment turns it on.
+func AllowTestEmulator() (undo func()) { return rill.KeepEmulatorsForTest() }
 
 // newHTTPClient makes the client with the credentials (tests see that it is
 // not called).
@@ -92,6 +110,7 @@ func Open(ctx context.Context, agent string, limits Limits, logf func(string, ..
 // authorized is an HTTP client with the environment's Google credential,
 // which now makes prove itself with a token; for an emulator it has none.
 func authorized(ctx context.Context, limit time.Duration, now bool, opts []option.ClientOption) (*http.Client, error) {
+	pinEnv()
 	if os.Getenv("STORAGE_EMULATOR_HOST") != "" {
 		return &http.Client{Transport: http.DefaultTransport}, nil
 	}

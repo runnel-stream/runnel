@@ -8,7 +8,7 @@ What a pipeline is made of, how rows get from one node to the next, and what run
 - A **node** is a container. Its program reads rows on stdin and writes rows
   on stdout. It needs no SDK and does not know that Runnel exists.
 - A **rill** is a ready-made node, installed once for the whole cluster and
-  used by name, such as `sql@0.1.3`.
+  used by name, such as `sql@0.1.4`.
 - A **Run** is one execution of a Pipeline, with its params.
 - A **project** has **environments**, and an environment is one Kubernetes
   namespace. Pipelines, Queues, Schedules and Runs live in an environment.
@@ -29,7 +29,7 @@ spec:
       config:
         generate: {count: 1000, fields: {id: seq, customer: string, total: float, paid: bool}}
     - id: mark
-      rill: js@0.2.0
+      rill: js@0.2.1
       config:
         code: |
           function transform(row) {
@@ -56,7 +56,7 @@ needs:
 
 | Field | What it says |
 |---|---|
-| `rill` or `image` | What runs. A rill is a ready-made node used by name and version, such as `sql@0.1.3`. An image is any container of yours that reads stdin and writes stdout. |
+| `rill` or `image` | What runs. A rill is a ready-made node used by name and version, such as `sql@0.1.4`. An image is any container of yours that reads stdin and writes stdout. |
 | `config` | The node's settings: the query, the URL, the code. A rill's page lists its fields, and a config that does not fit them fails the Run at its start, before any node runs. |
 | `credentials` | Which Credential the node may use, by name. The secret itself is never in the pipeline. |
 | `resources`, `nodeClass` | How much CPU and memory the node gets, and what kind of machine it runs on: a cheap one, or one with a GPU. |

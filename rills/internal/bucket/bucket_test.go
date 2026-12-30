@@ -21,6 +21,7 @@ import (
 	"google.golang.org/api/option"
 
 	"runnel.stream/runnel/rills/internal/gcsfake"
+	"runnel.stream/runnel/rills/internal/gcsx"
 	"runnel.stream/runnel/rills/internal/s3fake"
 )
 
@@ -61,6 +62,7 @@ func shield(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Cleanup(gcsx.AllowTestEmulator()) // a metadata server is named: the emulator holds all the same
 	t.Setenv("GCE_METADATA_HOST", "127.0.0.1:1")
 	for _, k := range []string{"AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"} {
 		p := filepath.Join(home, k)

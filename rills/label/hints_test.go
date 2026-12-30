@@ -16,7 +16,7 @@ var annotated = []string{"router", "devnull", "random", "inline", "mock", "duckd
 	"js", "python", "filter", "dedupe", "json-map", "json-split", "csv-json", "json-csv", "parquet-json", "json-parquet", "decompress", "http",
 	"gcs-read", "gcs-list", "gcs-write", "queue-push", "zip-list", "zip-read", "face-landmarks",
 	"s3-read", "s3-list", "s3-write", "pytorch", "sql", "shell", "slack", "sftp", "bigquery", "dbt", "kafka", "email",
-	"mongodb", "redis", "elasticsearch", "clickhouse"}
+	"mongodb", "redis", "elasticsearch", "clickhouse", "sqs", "pubsub"}
 
 func configSchema(t *testing.T, name string) map[string]any {
 	t.Helper()
@@ -433,6 +433,7 @@ func TestStarterSchemasKeepConfigs(t *testing.T) {
 		"sql": {
 			`{"driver": "postgres", "mode": "query", "credential": "db", "query": "SELECT 1"}`,
 			`{"driver": "mysql", "mode": "query", "credential": "db", "host": "h", "port": 3307, "database": "d", "user": "u", "tls": "verify-full", "connectionParams": {"sql_mode": "ANSI"}, "query": "SELECT ?, ?", "params": [1, null], "statementTimeoutMs": 1000}`,
+			`{"driver": "sqlserver", "mode": "query", "credential": "db", "host": "h", "database": "d", "user": "u", "connectionParams": {"app name": "x"}, "query": "SELECT @p1 AS a", "params": [1]}`,
 			`{"driver": "postgres", "mode": "lookup", "credential": "db", "query": "SELECT 1 WHERE $1", "args": ["user.id"], "emit": "merged"}`,
 			`{"driver": "postgres", "mode": "write", "credential": "db", "table": "sales.orders", "columns": ["id", "total"], "batchSize": 10000, "onConflict": "update", "keyColumns": ["id"], "connectTimeoutMs": 0}`,
 		},
@@ -483,6 +484,14 @@ func TestStarterSchemasKeepConfigs(t *testing.T) {
 			`{"mode": "search", "url": "https://search.example.com:9200", "credential": "search", "index": "logs-*,-logs-old", "query": {"term": {"status": "{{$.status}}"}}, "sort": [{"created": "desc"}, "_doc"], "source": ["customer", "total"], "maxRows": 5000, "flatten": true, "pageSize": 500, "scrollKeepAliveMinutes": 10}`,
 			`{"mode": "bulk", "url": "http://es:9200/base", "credential": "search", "allowPlaintextAuth": true, "index": "products", "idField": "order.id", "removeIdField": true, "routingField": "shop", "refresh": "wait_for", "onError": "skip"}`,
 			`{"mode": "bulk", "url": "https://es:9200", "index": "events", "op": "create", "idField": "id", "onConflict": "skip", "refresh": false, "batchRows": 100, "batchBytes": 1048576}`,
+		},
+		"sqs": {
+			`{"mode": "receive", "queueUrl": "https://sqs.eu-west-1.amazonaws.com/123456789012/orders", "format": "json", "maxMessages": 500, "maxSeconds": 60, "emptyPolls": 1, "delete": "batch", "timeoutMs": 120000}`,
+			`{"mode": "send", "queue": "orders.fifo", "region": "eu-west-1", "accountId": "123456789012", "bodyField": "order", "groupIdField": "customer.id", "deduplicationIdField": "id", "attributes": {"kind": "meta.kind"}}`,
+		},
+		"pubsub": {
+			`{"mode": "pull", "project": "my-project", "subscription": "orders-sub", "format": "json", "maxMessages": 500, "maxSeconds": 60, "emptyPulls": 1, "timeoutMs": 120000}`,
+			`{"mode": "publish", "project": "my-project", "region": "europe-west2", "topic": "orders", "dataField": "order", "dataFormat": "text", "attributes": {"kind": "meta.kind"}, "orderingKeyField": "customer.id"}`,
 		},
 		"clickhouse": {
 			`{"mode": "query", "host": "ch.example.com", "credential": "warehouse", "database": "shop", "sql": "SELECT * FROM orders WHERE day = {day:Date} AND id IN {ids:Array(UInt64)}", "params": {"day": "{{$.day}}", "ids": [1, 2], "none": null}, "settings": {"output_format_json_quote_64bit_integers": true, "date_time_output_format": "iso"}}`,

@@ -1,6 +1,6 @@
 {
   "name": "gcs-read",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "category": "source",
   "title": "GCS read",
   "description": "Writes the content of Google Cloud Storage objects, one after another.",

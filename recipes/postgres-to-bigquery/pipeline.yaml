@@ -14,7 +14,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: read
-      rill: sql@0.1.3
+      rill: sql@0.1.4
       credentials: {static: shop-db}
       config:
         driver: postgres
@@ -31,7 +31,7 @@ spec:
             AND created_at <  ($1::date + 1)::timestamp AT TIME ZONE 'UTC'
         params: ["{{$.day}}"]
     - id: load
-      rill: bigquery@0.1.1
+      rill: bigquery@0.1.2
       credentials: {gcp: warehouse}
       config:
         project: my-project

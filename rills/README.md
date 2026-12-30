@@ -33,7 +33,7 @@ Transforms and connectors:
 | `json-parquet` | transform | JSON rows to one Parquet file with the columns the config names |
 | `decompress` | transform | gzip, zlib or a zip's first file, detected |
 | `http` | transform | an HTTP request per row (or one, `mode: source`), or all pages of a list; static credential for auth |
-| `sql` | transform | PostgreSQL or MySQL: a query's rows (`mode: query`), a lookup per row, or rows written to a table; static credential for the password |
+| `sql` | transform | PostgreSQL, MySQL or SQL Server: a query's rows (`mode: query`), a lookup per row, or rows written to a table; static credential for the password |
 | `slack` | transform | a Slack message per row, or one at the end (`mode: summary`); rows pass through; static credential for the bot token or webhook URL |
 | `sftp` | transform | files of an SFTP server: a row per file (`mode: list`), their content (`read`), or the input to one file (`write`); static credential for the password or private key; the host key is checked |
 | `bigquery` | transform | BigQuery: a query's rows (`mode: query`), with an optional limit on the bytes it bills, or the input rows loaded into a table by one job (`load`) |
@@ -43,6 +43,8 @@ Transforms and connectors:
 | `mongodb` | transform | MongoDB: the documents of a query (`mode: find`) or aggregation (`aggregate`) as rows, or rows inserted, upserted or deleted in a collection (`insert`, `upsert`, `delete`); static credential for the login and certificates |
 | `redis` | transform | Redis or Valkey: keys by a pattern (`mode: scan`) or a list's items (`pop`) as rows, a key's value added to each row (`get`), or each row written, deleted, published or pushed (`set`, `delete`, `publish`, `push`); static credential for the login and certificates |
 | `elasticsearch` | transform | Elasticsearch and OpenSearch: a row per document a search finds (`mode: search`), or a document indexed, updated or deleted per row (`bulk`), whose rows pass through; static credential for the login or API key |
+| `sqs` | transform | Amazon SQS: the messages of a queue until it is empty (`mode: receive`), or each input row sent as a message (`send`); `aws` credential |
+| `pubsub` | transform | Google Cloud Pub/Sub: the messages of a subscription until it has no more (`mode: pull`), or each input row published to a topic (`publish`); `gcp` credential |
 | `clickhouse` | transform | ClickHouse over HTTP: the rows of a query (`mode: query`), or the input rows inserted into a table in batches (`write`); static credential for the login |
 | `gcs-read` | source | Google Cloud Storage objects' content |
 | `gcs-list` | source | one JSON row per object under a prefix |
@@ -177,12 +179,12 @@ node's credentials, by the same rule, and its program gets them as a
   (`cd rills/duckdb && go test ./...`; `make test` does).
 - `sql/` has tests against real databases behind the build tag
   `sqlrill_integration`: `go test -tags sqlrill_integration ./rills/sql`
-  with `RUNNEL_SQL_TEST_POSTGRES_DSN` and `RUNNEL_SQL_TEST_MYSQL_DSN` set to
-  connection strings (as in the rill's docs) of databases it may make and
-  drop tables in; each skips without its variable. With
-  `RUNNEL_SQL_TEST_POSTGRES_CA` or `RUNNEL_SQL_TEST_MYSQL_CA`, the path of
-  the PEM authority of that server's certificate, they test
-  `tls: verify-full` too.
+  with `RUNNEL_SQL_TEST_POSTGRES_DSN`, `RUNNEL_SQL_TEST_MYSQL_DSN` and
+  `RUNNEL_SQL_TEST_SQLSERVER_DSN` set to connection strings (as in the rill's
+  docs) of databases it may make and drop tables in; each skips without its
+  variable. With `RUNNEL_SQL_TEST_POSTGRES_CA`, `RUNNEL_SQL_TEST_MYSQL_CA` or
+  `RUNNEL_SQL_TEST_SQLSERVER_CA`, the path of the PEM authority of that
+  server's certificate, they test `tls: verify-full` too.
 - `bigquery/` is its own Go module too (`runnel.stream/runnel/rills/bigquery`):
   BigQuery's client brings Apache Arrow and newer `golang.org/x` modules,
   which stay out of the root `go.mod`. Test it from its directory. It has a
@@ -239,6 +241,16 @@ node's credentials, by the same rule, and its program gets them as a
   and `ELASTICSEARCH_TEST_PASSWORD_FILE`, and for a private authority
   `ELASTICSEARCH_TEST_CA_FILE` (both paths). It makes an index and deletes it;
   it skips without `ELASTICSEARCH_TEST_URL`.
+- `sqs/` has a test against an SQS emulator (ElasticMQ or LocalStack) behind
+  the build tag `sqsrill_integration`:
+  `RUNNEL_SQS_TEST_ENDPOINT=http://127.0.0.1:9324 go test -tags
+  sqsrill_integration -run TestRealSQS -count=1 -v ./rills/sqs/`. It makes
+  queues and deletes them; it skips without the variable.
+- `pubsub/` uses Pub/Sub's REST interface with the standard library. It has a
+  test against the Pub/Sub emulator behind the build tag
+  `pubsubrill_integration`: `RUNNEL_PUBSUB_TEST_EMULATOR=127.0.0.1:8085 go test
+  -tags pubsubrill_integration -run TestEmulator -count=1 -v ./rills/pubsub/`.
+  It skips without the variable.
 - `clickhouse/` uses the standard library only, over ClickHouse's HTTP
   interface; its tests run against an HTTP server of their own. It has a test
   against a real ClickHouse behind the build tag `clickhouserill_integration`:

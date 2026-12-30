@@ -12,7 +12,7 @@ import (
 	"runnel.stream/runnel/rills/internal/rilltest"
 )
 
-var realDrivers = map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL}
+var realDrivers = map[string]opener{driverPostgres: openPostgres, driverMySQL: openMySQL, driverSQLServer: openSQLServer}
 
 // countingServer accepts connections, counts them and hangs up.
 func countingServer(t *testing.T) (port int, accepts *atomic.Int32) {
@@ -127,6 +127,9 @@ func TestHostsCompare(t *testing.T) {
 		{driverPostgres, "::1", 0, "[0:0::1]:5432", true},
 		{driverPostgres, "::1", 0, "::1", true},
 		{driverPostgres, "/run/pg", 0, "db.example.com", false},
+		{driverSQLServer, "db.example.com", 0, "db.example.com:1433", true},
+		{driverSQLServer, "db.example.com", 0, "db.example.com:3306", false},
+		{driverSQLServer, "db.example.com", 14330, "db.example.com:1433", false},
 	} {
 		cfg := config{Driver: tc.driver, Credential: "db", Host: tc.host, Port: tc.port, Database: "d", User: "u"}
 		if err := cfg.checkConnection(); err != nil {
@@ -147,6 +150,9 @@ func TestPlaintextNeedsAllowPlaintext(t *testing.T) {
 		silent, off := fmt.Sprintf("postgres://u:s3cr3t@127.0.0.1:%d/d", port), "?sslmode=disable"
 		if driver == driverMySQL {
 			silent, off = fmt.Sprintf("u:s3cr3t@tcp(127.0.0.1:%d)/d", port), "?tls=false"
+		}
+		if driver == driverSQLServer {
+			silent, off = fmt.Sprintf("sqlserver://u:s3cr3t@127.0.0.1:%d", port), "?encrypt=disable"
 		}
 		const disable = `,"tls":"disable"`
 		for _, tc := range []struct{ name, key, value, conn, allow, want string }{
@@ -239,6 +245,9 @@ func dsnTo(driver, host string, port int) (dsn, require string) {
 	if driver == driverMySQL {
 		return fmt.Sprintf("u:s3cr3t@tcp(%s:%d)/d", host, port), "?tls=skip-verify"
 	}
+	if driver == driverSQLServer {
+		return fmt.Sprintf("sqlserver://u:s3cr3t@%s:%d", host, port), "?encrypt=true&TrustServerCertificate=true"
+	}
 	return fmt.Sprintf("postgres://u:s3cr3t@%s:%d/d", host, port), "?sslmode=require"
 }
 
@@ -312,6 +321,9 @@ func TestTLSServerNameNeedsHosts(t *testing.T) {
 			{"dsn, malformed list", name("db.test"), inDSN("SENTINEL://"), "credential file db/hosts is not a list"},
 			{"dsn, list not read", "", inDSN("SENTINEL://"), ""},
 		} {
+			if driver == driverSQLServer && tc.name == "dsn, list not read" {
+				continue // it is read: the server may send the login on
+			}
 			tc.run(t, driver, accepts)
 		}
 		if got := login(t, driver, name("db.test"), inDSN("*")); !strings.Contains(got, "sql: WARNING: the key hosts of the credential db has *: whoever edits the Pipeline can choose the name") {

@@ -376,7 +376,7 @@ func TestDescriptorNeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Version != "0.2.0" || !d.Network {
+	if d.Version != "0.2.1" || !d.Network {
 		t.Errorf("version %q, network %v", d.Version, d.Network)
 	}
 	want := []pipeline.Need{

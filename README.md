@@ -46,7 +46,7 @@ Without Homebrew, take the binary for your platform from the
 [releases](https://github.com/runnel-stream/runnel/releases), or build it:
 
     go build -o bin/runnel ./cmd/runnel
-    bin/runnel up --tag 0.3.8
+    bin/runnel up --tag 0.3.9
 
 A binary built from source has no release version, so it needs `--tag` to
 say which images to install.

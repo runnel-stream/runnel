@@ -1,6 +1,6 @@
 {
   "name": "s3-list",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "source",
   "title": "S3 list",
   "description": "Writes one JSON row per Amazon S3 object under a prefix.",

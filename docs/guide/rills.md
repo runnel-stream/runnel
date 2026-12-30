@@ -335,7 +335,7 @@ Transforms and connectors:
 | `json-parquet` | transform | JSON rows to one Parquet file with the columns the config names |
 | `decompress` | transform | gzip, zlib or the first file of a zip |
 | `http` | transform | an HTTP request per row, or one request; it can follow the pages of a list |
-| `sql` | transform | PostgreSQL or MySQL: the rows of a query, a lookup per row, or rows written to a table |
+| `sql` | transform | PostgreSQL, MySQL or SQL Server: the rows of a query, a lookup per row, or rows written to a table |
 | `slack` | transform | a Slack message per row, or one for the whole input; the rows pass through |
 | `sftp` | transform | files of an SFTP server: one JSON row per file, their content, or the whole input to one file |
 | `bigquery` | transform | BigQuery: the rows of a query, or the whole input loaded into a table by one job |
@@ -345,6 +345,8 @@ Transforms and connectors:
 | `mongodb` | transform | MongoDB: the documents of a query or aggregation as rows, or rows inserted, upserted or deleted in a collection |
 | `redis` | transform | Redis or Valkey: keys by a pattern or a list's items as rows, a key's value added to each row, or each row written, deleted, published or pushed |
 | `elasticsearch` | transform | Elasticsearch and OpenSearch: a row per document a search finds, or a document indexed, updated or deleted per row; the rows pass through |
+| `sqs` | transform | Amazon SQS: the messages of a queue until it is empty, or each input row sent as a message |
+| `pubsub` | transform | Google Cloud Pub/Sub: the messages of a subscription until it has no more, or each input row published to a topic |
 | `clickhouse` | transform | ClickHouse: the rows of a query, or the input rows inserted into a table in batches |
 | `gcs-read` | source | the content of Google Cloud Storage objects |
 | `gcs-list` | source | one JSON row per object under a prefix |
@@ -482,6 +484,17 @@ Worth knowing:
   reason as `kafka`'s `brokers`. A login over `http://` is refused unless the
   config has `allowPlaintextAuth: true` and the credential has the key
   `allowPlaintext` with the content `true`. A redirect fails the node.
+- `sqs` and `pubsub` read a queue until it is empty and then end; to read one
+  all the time, start the Pipeline with a Schedule. Both are transforms only:
+  the reading mode (`receive`, `pull`) does not use its input but needs an
+  incoming edge. Messages are deleted (acknowledged) at the end, after every
+  row was written, so **a message can come twice**, and one that was deleted
+  just before the pod is lost is gone for that Run. The sending mode (`send`,
+  `publish`) writes no output and sends every row again when the node is
+  started again. `sqs` takes the node's `aws` credential and talks only to
+  the region's own SQS endpoint, without a proxy; `pubsub` takes the node's
+  `gcp` credential and talks only to `pubsub.googleapis.com` or a region's
+  endpoint.
 - `clickhouse` speaks to a ClickHouse server's HTTP port (8443, or 8123
   without TLS) and is a transform only: `mode: query` does not use its input
   but needs an incoming edge, and starts once that input has ended. An error
@@ -550,11 +563,11 @@ metadata: {name: merge-exports}
 spec:
   nodes:
     - id: read
-      rill: s3-read@0.1.0
+      rill: s3-read@0.1.1
       config: {bucket: my-data, prefix: exports/2026-12-22/, region: eu-west-1}
       credentials: {aws: my-data-reader}
     - id: write
-      rill: s3-write@0.1.0
+      rill: s3-write@0.1.1
       config: {bucket: my-data, key: merged/2026-12-22.ndjson, region: eu-west-1}
       credentials: {aws: my-data-writer}
   edges:
@@ -612,7 +625,7 @@ spec:
       rill: inline@0.1.1
       config: {value: "in/a.json\nin/b.json"}
     - id: summarise
-      rill: js@0.2.0
+      rill: js@0.2.1
       config:
         timeoutMs: 30000
         code: |

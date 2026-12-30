@@ -12,6 +12,7 @@ import (
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	mssql "github.com/microsoft/go-mssqldb"
 )
 
 const masked = "…"
@@ -23,17 +24,20 @@ const notShown = "a message of the database's own code (a trigger or function), 
 // values: everything from the message's first quote to its last is taken
 // out, and so are numbers and the strings of params, the statement's
 // values, outside the quotes. That takes out names too, so PostgreSQL's come
-// from the error's own fields, and MySQL's column only when it is one of
-// columns, those the statement writes. PostgreSQL's detail, hint and
+// from the error's own fields, and MySQL's and SQL Server's column only when it
+// is one of columns, those the statement writes. PostgreSQL's detail, hint and
 // context are left out. Any other error, of the connection, stays as it is.
 func plainError(err error, params []json.RawMessage, columns ...string) error {
 	var pe *pgconn.PgError
 	var me *mysqldriver.MySQLError
+	var se mssql.Error
 	switch {
 	case errors.As(err, &pe):
 		return postgresError(pe, params)
 	case errors.As(err, &me):
 		return mysqlError(me, params, columns)
+	case errors.As(err, &se):
+		return sqlserverError(se, params, columns)
 	}
 	return err
 }
@@ -101,6 +105,42 @@ func mysqlError(me *mysqldriver.MySQLError, params []json.RawMessage, columns []
 		}
 	}
 	head, quoted, _ := cutQuoted(msg)
+	return databaseError(code, maskWords(head, params)+quoted+tail, where)
+}
+
+// sqlserverTailRE is how a message of SQL Server may go on after its last
+// quote. A value may hold quotes, and a duplicate key's value stands without
+// any, so any other end is taken out.
+var sqlserverTailRE = regexp.MustCompile(`^(\.| to data type [a-z0-9_]+\.| overflowed an? [a-z0-9_]+ column\.|; column does not allow nulls\. (INSERT|UPDATE) fails\.)`)
+
+// sqlserverColumnRE finds the column in the messages of the errors 515 (NULL
+// not allowed) and 2628 (too long), which name it before any value.
+var sqlserverColumnRE = regexp.MustCompile(`column '([^']*)'`)
+
+func sqlserverError(se mssql.Error, params []json.RawMessage, columns []string) error {
+	if len(se.All) > 0 {
+		se = se.All[0] // the cause; the others follow from it
+	}
+	code := itoa(int(se.Number))
+	if se.Number == 0 {
+		// The driver's own: the server gave no reason, or ended the transaction.
+		return errors.New(se.Message)
+	}
+	if se.Number >= 50000 { // RAISERROR and THROW
+		return fmt.Errorf("database error %s: %s", code, notShown)
+	}
+	var where []string
+	if m := sqlserverColumnRE.FindStringSubmatch(se.Message); m != nil && (se.Number == 515 || se.Number == 2628) && slices.Contains(columns, m[1]) {
+		where = []string{"column " + m[1]}
+	}
+	head, quoted, tail := cutQuoted(se.Message)
+	if t := sqlserverTailRE.FindString(tail); t != tail {
+		tail = t + " " + masked
+	}
+	// A value in brackets with no quote before it.
+	if i := strings.IndexByte(head, '('); i >= 0 {
+		head, quoted, tail = head[:i]+"("+masked+")", "", ""
+	}
 	return databaseError(code, maskWords(head, params)+quoted+tail, where)
 }
 
