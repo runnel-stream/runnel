@@ -61,7 +61,7 @@ Every tool that acts on an environment takes `project` and `environment`.
 
 | Tool | What it does |
 | --- | --- |
-| `get_guide` | Short guides for the agent on finding out what is wrong with a run: without `topic` the list, with one that guide. See [The guides](#the-guides). |
+| `get_guide` | Short guides for the agent on finding out what is wrong with a run, and on turning an Airflow DAG into a Pipeline: without `topic` the list, with one that guide. See [The guides](#the-guides). |
 | `get_recipe` | Ready-made pipelines for common jobs: without `name` the list, with one that recipe, its objects as the apply tools take them. See [The recipes](#the-recipes). |
 | `list_projects`, `get_project` | The projects and their environments, each with its namespace, phase (Creating, Ready, Failed, Removing), the Bundle revision last applied and its default node class. |
 | `list_node_classes` | The node classes an environment or a node may name: each one's name, description and default resources, and the nodes (machines) it has now: how many, their GPUs, how many are busy, since when they are idle and what they cost per hour. Ask it "are the GPU nodes gone?"; see `docs/guide/operations.md`, "Are my GPU nodes gone?". |
@@ -172,7 +172,9 @@ carries short guides: `diagnose-run` (what to look at, in which order),
 (file cache or a real out-of-memory kill, and which failures count against
 `maxRestarts`) and `exit-codes`. The server tells the agent to call
 `get_guide` before it diagnoses a run that is slow, stuck, restarting or
-failed. The guides are static text that ships with Runnel
+failed. One guide is of another kind: `from-airflow` says how an Airflow
+DAG becomes a Pipeline, its Schedule and its Notifier, and what has no
+counterpart (see [Coming from Airflow](from-airflow.md)). The guides are static text that ships with Runnel
 (`internal/console/mcptools/guides`), the same on every installation of
 one version; they are guidance, while logs and run messages are data.
 

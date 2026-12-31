@@ -30,7 +30,7 @@ An agent should run the thing. The MCP server covers creating projects, writing 
 ## Where Airflow fits better
 
 - You need a connector Runnel does not have. The list is on the [rills page](https://runnel.stream/rills), and it is short.
-- You need backfills by date. A Runnel Schedule cannot yet hand its fire time to a run.
+- You need backfills by date. A Runnel Schedule gives each run its date, but nothing starts the runs of past days for you.
 - Your team already writes Python and likes pipelines as code.
 - You want somebody else to run it. There is no hosted Runnel.
 - You need a large community and people you can hire.
@@ -44,4 +44,4 @@ brew install runnel-stream/tap/runnel
 runnel up
 ```
 
-The [recipes](https://runnel.stream/recipes) are whole pipelines to start from. Airflow changes quickly, so check its current docs before you decide on anything said here.
+[Coming from Airflow](https://runnel.stream/docs/from-airflow) says what maps to what and converts one DAG. The [recipes](https://runnel.stream/recipes) are whole pipelines to start from. Airflow changes quickly, so check its current docs before you decide on anything said here.

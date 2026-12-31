@@ -11,7 +11,7 @@
 ## Getting it
 - The source is public under the Apache License 2.0: https://github.com/runnel-stream/runnel
 - `brew install runnel-stream/tap/runnel` installs the `runnel` command-line tool (macOS and Linux, Intel and ARM).
-- `runnel up` needs only Docker: it creates a small local cluster on the machine and installs Runnel into it. `runnel down` stops it and keeps the data.
+- `runnel up` needs only Docker: it creates a small local cluster on the machine, installs Runnel into it, and on a new cluster starts a first Run and opens the console on it. `runnel demo` starts a Run there, deletes one of its pods halfway and checks that no row was lost or doubled. `runnel down` stops the cluster and keeps the data.
 - `runnel recipe apply first-pipeline --local --project demo --env dev --create --install-rills --run` then applies a ready-made pipeline that needs no credential, starts a Run and waits for its end. `runnel recipe list` prints the other recipes; `--set NODE.FIELD=VALUE` puts the user's own hosts and names in.
 - `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible.
 
@@ -46,6 +46,7 @@
 - [How Runnel works](/docs/how-it-works): a pipeline as you write it (nodes, edges and ports, params, what starts a Run), then the parts of an installation, what happens in a Run, where rows are kept, and what a node does after losing its machine
 - [Connect your agent](/docs/connect-agent): adding `runnel mcp` to Claude Code or any MCP client, and what to ask it first
 - [The recipe command](/docs/recipes): `runnel recipe list`, `save` and `apply`, with `--set`, `--run` and `--param`
+- [Coming from Airflow](/docs/from-airflow): what in an Airflow DAG maps to what in a Runnel Pipeline, one DAG converted, and what has no counterpart yet
 - [Compare](/compare): where Runnel is built differently from other pipeline tools, and where they are the better choice
 - [Runnel vs Apache Airflow](/compare/airflow): containers and streams instead of Python DAGs; Airflow has far more integrations, backfills and managed offerings
 - [Runnel vs Dagster](/compare/dagster): Dagster models data assets with lineage in Python; Runnel streams records between plain containers

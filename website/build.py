@@ -561,7 +561,7 @@ def pipe_fig():
 PIPE = pipe_fig()
 
 GUIDE = "https://github.com/runnel-stream/runnel/blob/main/docs/guide/"
-DOC_ORDER = ["first-pipeline", "how-it-works", "connect-agent", "recipes"]
+DOC_ORDER = ["first-pipeline", "how-it-works", "connect-agent", "recipes", "from-airflow"]
 MORE_GUIDES = [("local", "Runnel on your machine", "What runnel up makes, where the data is, what was tested."),
     ("agents", "Coding agents", "Every tool, the waits and the rules."), ("rills", "Rills", "Ready-made nodes, and how to write one."),
     ("credentials", "Credentials", "Short-lived cloud credentials and static secrets for nodes."), ("queues", "Queues", "One Run per work item."),
@@ -573,7 +573,7 @@ def docs():
     out = []
     for name in DOC_ORDER:
         text = open("../docs/guide/" + name + ".md").read()
-        for other in DOC_ORDER:  # these three are pages of the site
+        for other in DOC_ORDER:  # these are pages of the site
             text = text.replace(GUIDE + other + ".md", "https://runnel.stream/docs/" + other)
         title, _, rest = text.split("\n", 2)
         summary, body = rest.split("\n", 1)
@@ -601,7 +601,7 @@ def doc_page(d):
             '<section class="tight"><div class="wrap"><h2>More</h2><div class="row">' + others + '<a class="btn ghost" href="/docs">All docs</a></div></div></section>')
 
 DOCS_INDEX = ('<section class="hero"><div class="wrap"><p class="kicker">Docs</p><h1>Start here</h1>'
-    '<p class="lead">Four short pages take you from an empty machine to a finished Run and an agent that writes the next pipeline. The reference guides are in the repository.</p></div></section>'
+    '<p class="lead">Four short pages take you from an empty machine to a finished Run and an agent that writes the next pipeline. A fifth is for a team that comes from Airflow. The reference guides are in the repository.</p></div></section>'
     '<section><div class="wrap"><div class="grid3" style="margin-top:0">' +
     "".join('<a class="card" href="/docs/' + d["name"] + '"><h3>' + esc(d["title"]) + '</h3><p class="dim">' + inline(d["summary"]) + '</p></a>' for d in DOCS) +
     '</div></div></section>'

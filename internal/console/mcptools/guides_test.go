@@ -34,7 +34,7 @@ func TestGetGuide(t *testing.T) {
 		require.NotEmpty(t, g.Title, g.Topic)
 		require.NotEmpty(t, g.Summary, g.Topic)
 	}
-	require.Equal(t, []string{"diagnose-run", "exit-codes", "gpu-runs", "memory-and-restarts"}, topics)
+	require.Equal(t, []string{"diagnose-run", "exit-codes", "from-airflow", "gpu-runs", "memory-and-restarts"}, topics)
 
 	for _, g := range out.Topics {
 		res := call(t, cs, "get_guide", map[string]any{"topic": g.Topic})

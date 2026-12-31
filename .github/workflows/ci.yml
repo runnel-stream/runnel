@@ -57,3 +57,41 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+
+  quickstart:
+    # The README's quick start, by a built runnel on a Linux machine that has
+    # only Docker: up, the demo that deletes a pod in the middle of a Run,
+    # down. The images are those of the latest release; the CLI is this commit.
+    name: Quick start on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the CLI
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/runnel" ./cmd/runnel
+      - name: The tag of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          echo "RUNNEL_TAG=${tag#v}" >> "$GITHUB_ENV"
+          echo "images of ${tag#v}"
+      - name: runnel up
+        run: |
+          "$RUNNER_TEMP/runnel" up --tag "$RUNNEL_TAG" --wait 10m --no-console
+      - name: runnel demo
+        run: |
+          "$RUNNER_TEMP/runnel" demo
+      - name: runnel status
+        if: always()
+        run: |
+          "$RUNNER_TEMP/runnel" status || true
+          docker ps -a
+      - name: runnel down
+        run: |
+          "$RUNNER_TEMP/runnel" down --delete-data
+          test -z "$(docker ps -aq --filter name=runnel-local)"
