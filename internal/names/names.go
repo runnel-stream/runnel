@@ -56,6 +56,11 @@ const DrainMarginSeconds = 15
 // start (exit 93). Unset otherwise.
 const EnvAnnouncesReady = EnvPrefix + "ANNOUNCES_READY"
 
+// EnvStartAfterInput, set to "1" on a pod of a node that declares
+// startAfterInput, tells the shim to start the node's program only when
+// the node's input has ended, and to give it none of it. Unset otherwise.
+const EnvStartAfterInput = EnvPrefix + "START_AFTER_INPUT"
+
 // EnvGPU, set to "1" on a pod whose node container is given an NVIDIA GPU,
 // tells the shim to add GPU readings to its resource samples. Unset
 // otherwise.

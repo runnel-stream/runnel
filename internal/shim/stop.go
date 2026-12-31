@@ -20,6 +20,11 @@ import (
 // it exited. It returns the end to report at once, or nil to go on.
 func (s *shim) onStop(sig os.Signal) *exitErr {
 	switch {
+	case s.held:
+		// Nothing runs and nothing was written: the attempt ends quietly,
+		// as stopped, and the next one waits anew.
+		return &exitErr{code: ExitTerminated,
+			err: fmt.Errorf("stopped by %s while waiting for the input to end; the process was not started", signalName(sig))}
 	case s.failed != nil:
 		// A second stop, or a stop while a failed process drains: report
 		// now, before the pod's grace period runs out.

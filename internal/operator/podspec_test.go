@@ -739,6 +739,25 @@ func TestReplicaPodAnnouncesReady(t *testing.T) {
 	require.False(t, ok, "not on a node pod")
 }
 
+// TestPodStartAfterInput: RUNNEL_START_AFTER_INPUT=1 is set exactly on a
+// pod of a node resolved with startAfterInput, and a user entry cannot set
+// it.
+func TestPodStartAfterInput(t *testing.T) {
+	p := testPodParams()
+	p.Node.Env = append(p.Node.Env, corev1.EnvVar{Name: names.EnvStartAfterInput, Value: "1"})
+	_, ok := envValue(t, BuildPod(p).Spec.Containers[0], names.EnvStartAfterInput)
+	require.False(t, ok, "not declared: a user entry is dropped")
+	p.Resolved.StartAfterInput = true
+	n := 0
+	for _, e := range BuildPod(p).Spec.Containers[0].Env {
+		if e.Name == names.EnvStartAfterInput {
+			n++
+			require.Equal(t, "1", e.Value)
+		}
+	}
+	require.Equal(t, 1, n)
+}
+
 // TestPodAsksForGPU: RUNNEL_GPU=1 is set exactly on a pod whose container
 // gets an NVIDIA GPU, from the node or its class, and a user entry cannot
 // set it.

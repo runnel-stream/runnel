@@ -15,10 +15,12 @@ lists them): a recipe near the DAG is a better start than an empty file.
   temporary file, drop that and connect the nodes.
 - **All nodes of a Run start together.** An edge does not mean "after".
   The next node sees its input end when the node before it has finished,
-  so a node that must come second has to read its input to the end before
-  it acts. `shell` and `python` scripts can (`cat >/dev/null` first).
+  so a node that reads its input to the end before it acts comes second.
   `dbt`, `sql` and `bigquery` in `mode: query`, and `http` in `mode:
-  source` do not read their input: they start at once.
+  source` do not read their input and would start at once: for `a >> b`
+  where b reads nothing, add an edge a to b and `startAfterInput: true`
+  on b. Its program then starts when a's rows have ended and gets none.
+  It waits for one node only: `[a, b] >> c` becomes the chain a, b, c.
 - **A node has at most one incoming edge.** There is no join and no
   `trigger_rule`. An output port may feed several nodes.
 - **A sink** (`gcs-write`, `s3-write`, `queue-push`, `devnull`) has no
@@ -72,11 +74,11 @@ needs an incoming edge: give it one from `inline` (`config: {value: go}`).
 1. Draw the DAG as rows moving: which task makes rows, which changes them,
    which stores them. Tasks that only move data between two systems become
    two nodes, a reader and a writer.
-2. Where the DAG has a join, or a task that must wait for one that passes
-   for another and does not read its input (load tables, then `dbt`), one
-   Pipeline cannot say it. Split there: one Pipeline per stage. Chain them
-   with `queue-push` where the first stage ends in rows, or give the
-   second a later Schedule. Tell the user about the split; do not hide it.
+2. A task that only waits for the one before it (load tables, then
+   `dbt`) gets the edge and `startAfterInput: true`. Where the DAG has a
+   join of two branches that both carry rows, one Pipeline cannot say it.
+   Split there: one Pipeline per stage, chained with `queue-push` where
+   the first stage ends in rows. Tell the user about the split.
 3. Ask the user for the Credentials the nodes need. Never ask for a
    password.
 4. `apply_pipeline`, read the verdict, fix what it names. `start_run` with

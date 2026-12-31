@@ -55,6 +55,11 @@ copy X. The copy is missing or may not be read, and Y is not tried: tell
 the user, who must copy the image there or fix the access. A pull that is
 only slow fails nothing.
 
+**A node with `startAfterInput`** is `running` with no output while the
+node before it works: its program has not started. `run_logs` of it shows
+`startAfterInput: … waiting`, then `the input ended …; starting the
+process`. Look at the node before it instead.
+
 ## 4. The run is slow
 
 Find the slow node, then the reason:

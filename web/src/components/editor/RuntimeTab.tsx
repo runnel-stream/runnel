@@ -65,7 +65,7 @@ function wholeNumber(t: string, min: number, max: number): number | null {
 
 // RuntimeTab edits how the node runs: its rill version (or, for a custom
 // image, its image, command and args), node class, resources, recovery
-// mode and parallel block.
+// mode, start and parallel block.
 export function RuntimeTab({ doc, node, state, incomingMedia, onChange }: RuntimeTabProps) {
   const set = (patch: (n: PipelineNode) => PipelineNode, history?: 'merge') =>
     onChange(updateNode(doc, node.id, patch), history ? { history } : undefined)
@@ -87,8 +87,36 @@ export function RuntimeTab({ doc, node, state, incomingMedia, onChange }: Runtim
           hint={parallel ? 'A parallel node has no recovery mode.' : 'How the node goes on after its pod dies.'}
         />
       </Section>
+      <StartBlock node={node} parallel={parallel} set={set} />
       <ParallelBlock node={node} descriptorParallel={descriptor?.parallel} incomingMedia={incomingMedia} set={set} />
     </div>
+  )
+}
+
+// StartBlock edits Node.StartAfterInput: the program then starts when the
+// rows on the edge into the node have ended, and gets none of them. A
+// parallel node cannot have it (Resolve refuses it); one that has it keeps
+// the switch, to turn it off.
+function StartBlock({ node, parallel, set }: { node: PipelineNode; parallel: boolean; set: Setter }) {
+  const id = useId()
+  const on = !!node.startAfterInput
+  return (
+    <Section title="Start">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={on}
+          disabled={parallel && !on}
+          onCheckedChange={(v) => set((n) => withField(n, 'startAfterInput', v ? true : undefined))}
+        />
+        <Label htmlFor={id}>Start after input</Label>
+      </div>
+      <Muted>
+        {parallel
+          ? 'A parallel node takes its input as it comes.'
+          : 'The program starts when the rows on the edge into this node have ended, and gets none of them: the edge then says "after".'}
+      </Muted>
+    </Section>
   )
 }
 

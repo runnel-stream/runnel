@@ -83,6 +83,7 @@ func run(args []string, stderr io.Writer) int {
 	o.GPU = os.Getenv(names.EnvGPU) == "1"
 	o.RunUID, o.NodeID = os.Getenv(names.EnvRunUID), os.Getenv(names.EnvNodeID)
 	o.AnnouncesReady = os.Getenv(names.EnvAnnouncesReady) == "1"
+	o.StartAfterInput = os.Getenv(names.EnvStartAfterInput) == "1"
 	if o.Credentials, err = shim.ParseCredentials(os.Getenv(names.EnvCredentials)); err != nil {
 		return fatal("%s: %v", names.EnvCredentials, err)
 	}

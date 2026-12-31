@@ -17,12 +17,17 @@ import (
 
 // startChild starts the node's process in a process group of its own, with
 // pipes for its stdout, its stderr and, when the node has an input, its
-// stdin (otherwise /dev/null), and the goroutines that serve them. A process
+// stdin (otherwise, and with Options.StartAfterInput, /dev/null), and the
+// goroutines that serve them. A process
 // that cannot be started (not found, not executable) is a permanent
 // failure: the coordinator is told it exited with 127 and the shim exits
 // ExitFatal, so the operator does not restart it.
 func (s *shim) startChild() *exitErr {
-	p, x := s.spawn(withWorkID(s.childEnv(s.o.StateFile), s.nodeWorkID()), s.in, s.events, s.done)
+	in := s.in
+	if s.o.StartAfterInput {
+		in = nil // the input was taken while the process was held (hold.go)
+	}
+	p, x := s.spawn(withWorkID(s.childEnv(s.o.StateFile), s.nodeWorkID()), in, s.events, s.done)
 	if x != nil {
 		return x
 	}

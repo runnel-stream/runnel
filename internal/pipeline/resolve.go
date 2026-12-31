@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -216,6 +217,9 @@ func checkInline(n v1.Node) error {
 		return err
 	}
 	if n.Parallel != nil {
+		if n.StartAfterInput {
+			return errParallelStartAfterInput
+		}
 		if n.Recovery != "" {
 			return errParallelRecovery(n.Recovery, "")
 		}
@@ -355,6 +359,10 @@ func resolveNode(n v1.Node, info *ImageInfo) (nodeView, error) {
 		sharedMemory = *n.SharedMemory
 	}
 
+	if n.StartAfterInput && parallel != nil {
+		return nodeView{}, errParallelStartAfterInput
+	}
+
 	image := n.Image
 	if info.Pinned != "" {
 		image = info.Pinned
@@ -362,7 +370,8 @@ func resolveNode(n v1.Node, info *ImageInfo) (nodeView, error) {
 
 	v := nodeView{
 		resolved: v1.ResolvedNode{ID: n.ID, Image: image, Rill: n.Rill, Argv: argv, ImageArgc: int32(imageArgc),
-			Mode: mode, Outputs: outputs, Parallel: parallel, SharedMemory: sharedMemory},
+			Mode: mode, Outputs: outputs, Parallel: parallel, SharedMemory: sharedMemory,
+			StartAfterInput: n.StartAfterInput},
 		portsKnown: true,
 		mediaKnown: true,
 		inputMedia: AnyMediaType,
@@ -396,6 +405,8 @@ func resolveNode(n v1.Node, info *ImageInfo) (nodeView, error) {
 	}
 	return v, nil
 }
+
+var errParallelStartAfterInput = errors.New("startAfterInput is not allowed on a parallel node: its replicas take batches of the input as it comes")
 
 func errParallelRecovery(m v1.RecoveryMode, where string) error {
 	return fmt.Errorf("recovery %q%s is not allowed on a parallel node: it recovers by batch", m, where)
@@ -690,6 +701,9 @@ func checkEdges(spec v1.PipelineSpec, views map[string]nodeView) (map[string]*v1
 	for _, n := range spec.Nodes {
 		if views[n.ID].parallel && inputs[n.ID] == nil {
 			return nil, fmt.Errorf("node %q: is parallel but has no incoming edge; a parallel node takes batches of its input", n.ID)
+		}
+		if n.StartAfterInput && inputs[n.ID] == nil {
+			return nil, fmt.Errorf("node %q: startAfterInput needs an incoming edge: the node starts when that edge's rows have ended", n.ID)
 		}
 		if views[n.ID].input == inputYes && inputs[n.ID] == nil {
 			return nil, fmt.Errorf("node %q: has an input but no incoming edge", n.ID)

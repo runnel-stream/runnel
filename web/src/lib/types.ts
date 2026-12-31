@@ -298,6 +298,9 @@ export interface PipelineNode {
   imagePullSecrets?: { name?: string }[]
   needs?: NodeNeed[]
   credentials?: Record<string, string>
+  // Node.StartAfterInput: the program starts when the node's input has
+  // ended and gets none of it.
+  startAfterInput?: boolean
 }
 
 // The phase 1 name of PipelineNode.

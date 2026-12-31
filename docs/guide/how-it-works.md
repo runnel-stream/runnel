@@ -63,6 +63,7 @@ needs:
 | `recovery` | What the node does when it is started again: see below. A rill brings its own. |
 | `parallel` | Run the node as several pods that share the input. |
 | `outputs` | The node's output ports, when it has more than the one named `output`. |
+| `startAfterInput` | Start the node's program only when its input has ended. See below. |
 
 ### An edge
 
@@ -96,6 +97,33 @@ big orders can go one way and the rest another:
     - {from: split, port: big, to: review}
     - {from: split, port: rest, to: load}
 ```
+
+All nodes of a Run start together, so an edge by itself does not say
+"first this, then that". A node that reads its input comes second anyway:
+its input ends when the node before it has finished. A program that reads
+no rows, a `dbt` run or a query, would start at once. `startAfterInput: true`
+holds it back until the rows on the edge into it have ended, and it then
+gets none of them (engine 0.3.11 and later):
+
+```yaml
+  # each config is cut short here
+  nodes:
+    - id: load
+      rill: sql@0.1.1
+      config: {mode: write, table: raw.orders}
+    - id: models
+      rill: dbt@0.1.3
+      startAfterInput: true
+      config: {command: build}
+  edges:
+    - {from: orders, to: load}
+    - {from: load, to: models}
+```
+
+The node's pod is there from the start of the Run and waits, so it holds
+its machine while the node before it works. If that node fails, the
+program never starts. It waits for one node, the one its edge comes from;
+it is not for a `parallel` node.
 
 ### Params
 

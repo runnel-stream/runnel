@@ -356,6 +356,20 @@ func TestResolveErrors(t *testing.T) {
 			want:   []string{`node "a"`, "no incoming edge"},
 		},
 		{
+			name:   "startAfterInput without incoming edge",
+			spec:   v1.PipelineSpec{Nodes: []v1.Node{{ID: "a", Image: "img", StartAfterInput: true}}},
+			images: map[string]*pipeline.ImageInfo{"a": entry},
+			want:   []string{`node "a"`, "startAfterInput needs an incoming edge"},
+		},
+		{
+			name: "startAfterInput on a parallel node",
+			spec: v1.PipelineSpec{Nodes: []v1.Node{{ID: "a", Image: "img"},
+				{ID: "b", Image: "img", StartAfterInput: true, Parallel: &v1.Parallel{MaxReplicas: 2}}},
+				Edges: []v1.Edge{{From: "a", To: "b"}}},
+			images: map[string]*pipeline.ImageInfo{"a": extractor, "b": entry},
+			want:   []string{`node "b"`, "startAfterInput is not allowed on a parallel node"},
+		},
+		{
 			name: "cycle",
 			spec: v1.PipelineSpec{Nodes: nodes("a", "b", "c"),
 				Edges: []v1.Edge{{From: "b", To: "c"}, {From: "c", To: "b"}}},

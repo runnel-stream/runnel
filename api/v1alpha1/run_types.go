@@ -235,6 +235,10 @@ type ResolvedNode struct {
 	// /dev/shm. Frozen at start.
 	// +optional
 	SharedMemory bool `json:"sharedMemory,omitempty"`
+	// StartAfterInput is whether the node's program starts only when the
+	// node's input has ended (Node.StartAfterInput). Frozen at start.
+	// +optional
+	StartAfterInput bool `json:"startAfterInput,omitempty"`
 }
 
 // ResolvedCredential is a node's frozen choice of credential for one kind,

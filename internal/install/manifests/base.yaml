@@ -1444,6 +1444,14 @@ spec:
                         container runtime's 64 MiB, counted against the node's memory limit.
                         Unset: what its rill's descriptor says.
                       type: boolean
+                    startAfterInput:
+                      description: |-
+                        StartAfterInput starts the node's program only when the node's input
+                        has ended, and gives it none of it: the edge into the node then says
+                        "after", for a program that reads no rows (a dbt run, a query). The
+                        node's pod exists from the Run's start and waits. Needs an incoming
+                        edge; not for a parallel node.
+                      type: boolean
                     tolerations:
                       items:
                         description: |-
@@ -3490,6 +3498,14 @@ spec:
                             container runtime's 64 MiB, counted against the node's memory limit.
                             Unset: what its rill's descriptor says.
                           type: boolean
+                        startAfterInput:
+                          description: |-
+                            StartAfterInput starts the node's program only when the node's input
+                            has ended, and gives it none of it: the edge into the node then says
+                            "after", for a program that reads no rows (a dbt run, a query). The
+                            node's pod exists from the Run's start and waits. Needs an incoming
+                            edge; not for a parallel node.
+                          type: boolean
                         tolerations:
                           items:
                             description: |-
@@ -3876,6 +3892,11 @@ spec:
                       description: |-
                         SharedMemory is whether the node's pods get a memory volume at
                         /dev/shm. Frozen at start.
+                      type: boolean
+                    startAfterInput:
+                      description: |-
+                        StartAfterInput is whether the node's program starts only when the
+                        node's input has ended (Node.StartAfterInput). Frozen at start.
                       type: boolean
                   required:
                   - id

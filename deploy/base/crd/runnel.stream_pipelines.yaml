@@ -588,6 +588,14 @@ spec:
                         container runtime's 64 MiB, counted against the node's memory limit.
                         Unset: what its rill's descriptor says.
                       type: boolean
+                    startAfterInput:
+                      description: |-
+                        StartAfterInput starts the node's program only when the node's input
+                        has ended, and gives it none of it: the edge into the node then says
+                        "after", for a program that reads no rows (a dbt run, a query). The
+                        node's pod exists from the Run's start and waits. Needs an incoming
+                        edge; not for a parallel node.
+                      type: boolean
                     tolerations:
                       items:
                         description: |-

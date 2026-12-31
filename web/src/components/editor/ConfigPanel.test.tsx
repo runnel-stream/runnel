@@ -388,6 +388,18 @@ describe('ConfigPanel runtime tab', () => {
     expect(node('fetch')).not.toHaveProperty('recovery')
   })
 
+  it('sets and clears start after input, and does not offer it on a parallel node', async () => {
+    const { user, node } = setup({ node: 'store' })
+    await user.click(screen.getByRole('tab', { name: 'Runtime' }))
+    const start = screen.getByRole('switch', { name: 'Start after input' })
+    await user.click(start)
+    expect(node('store')?.startAfterInput).toBe(true)
+    await user.click(screen.getByRole('switch', { name: 'Start after input' }))
+    expect(node('store')).not.toHaveProperty('startAfterInput')
+    await user.click(screen.getByRole('switch', { name: 'Parallel' }))
+    expect(screen.getByRole('switch', { name: 'Start after input' })).toBeDisabled()
+  })
+
   it('turns parallel on with its fields, and warns of an edge that does not carry records', async () => {
     const { user, node } = setup({ node: 'store', nodes: [baseNodes[0], baseNodes[1], { ...baseNodes[2], recovery: 'replay' }] })
     await user.click(screen.getByRole('tab', { name: 'Runtime' }))

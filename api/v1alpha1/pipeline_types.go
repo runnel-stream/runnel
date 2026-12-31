@@ -254,6 +254,14 @@ type Node struct {
 	// Unset: what its rill's descriptor says.
 	// +optional
 	SharedMemory *bool `json:"sharedMemory,omitempty"`
+
+	// StartAfterInput starts the node's program only when the node's input
+	// has ended, and gives it none of it: the edge into the node then says
+	// "after", for a program that reads no rows (a dbt run, a query). The
+	// node's pod exists from the Run's start and waits. Needs an incoming
+	// edge; not for a parallel node.
+	// +optional
+	StartAfterInput bool `json:"startAfterInput,omitempty"`
 }
 
 // CredentialName names a Credential: a DNS label. A type of its own so

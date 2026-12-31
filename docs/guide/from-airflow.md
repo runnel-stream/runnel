@@ -17,12 +17,14 @@ where rows go. That changes four things.
   and the next node reads them on stdin. Where two tasks pass data through
   a staging table or a temporary file, the table goes away and the two
   nodes are connected.
-- **All nodes of a Run start together.** An edge does not mean "after".
-  The next node sees its input end when the node before it has finished.
-  A node that must come second has to read its input to the end before it
-  acts. A `shell` or `python` script can do that; `dbt`, `sql` and
-  `bigquery` in `mode: query`, and `http` in `mode: source` do not read
-  their input and start at once.
+- **All nodes of a Run start together.** An edge does not mean "after"
+  by itself. The next node sees its input end when the node before it has
+  finished, so a node that reads its input to the end before it acts comes
+  second without more. `dbt`, `sql` and `bigquery` in `mode: query`, and
+  `http` in `mode: source` do not read their input and would start at
+  once. Give such a node `startAfterInput: true` (engine 0.3.11 and
+  later): its program then starts when the rows on the edge into it have
+  ended, and gets none of them. That is Airflow's `a >> b`.
 - **A node has at most one incoming edge.** There is no join and no
   `trigger_rule`. An output port may feed several nodes.
 - **Retries belong to the Run.** `maxRestarts` is one number for every
@@ -37,6 +39,7 @@ where rows go. That changes four things.
 | `schedule` | a Schedule: a `cron` of five fields and a `timeZone` |
 | `{{ ds }}`, `data_interval_start` | the Schedule's `fireParams` (`date`, `previousDate`, `time`), used in a node's config as `{{$.day}}` |
 | `params`, Variables | the Pipeline's params, checked against the JSON schema in `spec.params` |
+| `a >> b`, when `b` reads nothing from `a` | an edge from `a` to `b`, and `startAfterInput: true` on `b` |
 | `max_active_runs=1` | the Schedule's `overlap: Skip`, which is the default |
 | `retries` | `maxRestarts` |
 | `on_failure_callback`, `email_on_failure` | a Notifier: a webhook when a Run fails |
@@ -99,7 +102,7 @@ spec:
       rill: inline@0.1.1
       config: {value: go}
     - id: models
-      rill: dbt@0.1.2
+      rill: dbt@0.1.3
       credentials: {static: warehouse}
       config:
         project:
@@ -172,10 +175,9 @@ README says which Credentials to create and what to change.
 ## What has no counterpart yet
 
 - **A join.** Two branches cannot meet in one node.
-- **"After" without data.** A node cannot be told to wait for another
-  node that passes it nothing it reads. Loading tables and then running
-  `dbt` on them is two Pipelines today: chain them with `queue-push`, or
-  give the second a later Schedule.
+- **"After" two tasks.** `startAfterInput` waits for the one node that
+  feeds the node. `[a, b] >> c` becomes a chain, `a`, then `b`, then `c`,
+  each started after the one before.
 - **Catchup and backfill.** A fire that comes later than the Schedule's
   `startingDeadline` is skipped. To backfill, start one Run per day with
   the day as a param.

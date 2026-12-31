@@ -452,6 +452,9 @@ func nodeEnv(env []corev1.EnvVar, pp PodParams) []corev1.EnvVar {
 			system = append(system, corev1.EnvVar{Name: names.EnvAnnouncesReady, Value: "1"})
 		}
 	}
+	if pp.Resolved.StartAfterInput && pp.Slot == nil {
+		system = append(system, corev1.EnvVar{Name: names.EnvStartAfterInput, Value: "1"})
+	}
 	if asksForGPU(placedResources(pp.Node.Resources, pp.Resolved.Placement)) {
 		system = append(system, corev1.EnvVar{Name: names.EnvGPU, Value: "1"})
 	}

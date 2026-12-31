@@ -191,6 +191,12 @@ type Options struct {
 	// of the run's history then carry readings of it (gpu.go). The command
 	// takes it from names.EnvGPU ("1").
 	GPU bool
+	// StartAfterInput holds the process back until the node's input has
+	// ended, and gives it none of it (hold.go): the input only says when.
+	// Without an input the process starts at once. Not for a replica of a
+	// parallel node. The command takes it from names.EnvStartAfterInput
+	// ("1").
+	StartAfterInput bool
 	// RunUID and NodeID name the pod's Run and node, for the process's work
 	// ID (workID). The command takes them from names.EnvRunUID and
 	// names.EnvNodeID; without both the process gets no work ID.
@@ -433,6 +439,7 @@ type shim struct {
 	// connections since the last progress; their backoff grows with it.
 	redirectStreak int
 
+	held        bool // the process waits for the input's end (hold.go)
 	child       *os.Process
 	stdout      *os.File
 	stderr      *os.File
@@ -574,7 +581,9 @@ func (s *shim) run(ctx context.Context) int {
 		return s.signalled(sig)
 	default:
 	}
-	if x := s.startChild(); x != nil {
+	if s.o.StartAfterInput && s.in != nil {
+		s.hold()
+	} else if x := s.startChild(); x != nil {
 		return s.terminate(x)
 	}
 	defer s.closePipes()
@@ -593,6 +602,12 @@ func (s *shim) run(ctx context.Context) int {
 		if done {
 			s.conn.shutdown(finalTimeout)
 			return 0
+		}
+		if s.held && s.inputEnded() {
+			if x := s.release(); x != nil {
+				return s.terminate(x)
+			}
+			continue
 		}
 		var writable <-chan struct{}
 		if s.conn != nil {
@@ -935,7 +950,7 @@ func (s *shim) step() (done bool, err error) {
 		}
 	}
 	s.credit(false)
-	if !s.reading && !s.stdoutEOF && !s.drainAcking && s.canRead() {
+	if !s.held && !s.reading && !s.stdoutEOF && !s.drainAcking && s.canRead() {
 		s.reading = true
 		s.grant <- struct{}{}
 	}
