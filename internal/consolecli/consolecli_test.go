@@ -930,3 +930,18 @@ func TestLocalFlag(t *testing.T) {
 		return code, out.String()
 	})
 }
+
+func TestServeLinkOpensARoute(t *testing.T) {
+	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	defer console.Close()
+	out := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, &fakeForwarder{addrs: []string{console.Listener.Addr().String()}}, testToken, serveOptions{Route: "/projects/demo/dev"}, out)
+	}()
+	link := waitLinks(t, out, 1)[0]
+	require.Contains(t, out.String(), link+"#/projects/demo/dev\n", "the route follows the key as the fragment")
+	cancel()
+	<-done
+}

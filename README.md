@@ -27,14 +27,16 @@ You need Docker, with 4 GB of memory or more given to it.
 
     brew install runnel-stream/tap/runnel
     runnel up
-    runnel console --local
+    runnel demo
 
-Then run a first pipeline, which needs no credential:
+`runnel up` installs Runnel, starts a first Run (3,000 generated orders,
+about a minute) and opens the console on it, so you see rows move from node
+to node. `runnel demo` then starts a Run and deletes one of its pods halfway,
+the way a spot machine is taken away: the node starts again where it had
+stopped, and the command checks that no row was lost and none came twice.
 
-    runnel recipe apply first-pipeline --local --project demo --env dev --create --install-rills --run
-
-[docs/guide/first-pipeline.md](docs/guide/first-pipeline.md) goes through
-it step by step.
+To run the same first pipeline yourself, step by step:
+[docs/guide/first-pipeline.md](docs/guide/first-pipeline.md).
 
 `runnel up` creates a one-node kind cluster in Docker and installs Runnel
 into it from the public images of the same release. `runnel mcp --local`
@@ -46,7 +48,7 @@ Without Homebrew, take the binary for your platform from the
 [releases](https://github.com/runnel-stream/runnel/releases), or build it:
 
     go build -o bin/runnel ./cmd/runnel
-    bin/runnel up --tag 0.3.9
+    bin/runnel up --tag 0.3.10
 
 A binary built from source has no release version, so it needs `--tag` to
 say which images to install.

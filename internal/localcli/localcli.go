@@ -14,6 +14,7 @@ import (
 	"runnel.stream/runnel/internal/consolecli"
 	"runnel.stream/runnel/internal/install"
 	"runnel.stream/runnel/internal/local"
+	"runnel.stream/runnel/internal/recipecli"
 )
 
 // Exit codes of the commands.
@@ -36,19 +37,28 @@ var (
 		return local.Deps{Docker: local.CLI(), Cluster: local.Kind(), Install: install.Install, KubeconfigPath: path}, nil
 	}
 	runConsole = consolecli.Run
-	cliVersion = install.CLIVersion
+	// startSample starts the first Run of a new cluster and returns the
+	// console's route of it; "" when the cluster already has a project.
+	startSample = sample
+	cliVersion  = install.CLIVersion
 )
 
 const upUsage = `runnel up runs Runnel on this machine. It needs Docker and nothing else.
 
 Usage:
-  runnel up [--registry R] [--tag T] [--wait D] [--no-console]
+  runnel up [--registry R] [--tag T] [--wait D] [--no-console] [--no-sample]
 
 It creates a cluster of its own, runnel-local, in Docker (2 CPUs and 4 GiB
 of memory), or starts it when it is stopped, installs Runnel in it or
 brings it to this version, and opens the console. Ctrl-C closes the console
 and leaves Runnel running. Running it again is safe. Your own kubeconfig
 is neither read nor changed.
+
+On a cluster that has no project yet it also makes the project demo with
+the environment dev, starts a Run of the recipe first-pipeline there, and
+opens the console on that Run, so that there is something to watch;
+--no-sample leaves the cluster empty. To see a Run survive the loss of a
+pod: runnel demo.
 
 Flags:
 `
@@ -144,6 +154,8 @@ func up(ctx context.Context, args []string, stdout io.Writer) error {
 	fs.StringVar(&opt.Tag, "tag", tag, "the tag of the images; a released CLI's is its version without the leading v")
 	fs.DurationVar(&opt.Wait, "wait", 5*time.Minute, "how long to wait for Runnel to be available, also after a restart; 0 means do not wait: up may then end before Runnel runs, and the console may not open")
 	fs.BoolVar(&noConsole, "no-console", false, "do not open the console")
+	var noSample bool
+	fs.BoolVar(&noSample, "no-sample", false, "start no sample Run on a cluster that has no project yet")
 	if err := parse(fs, upUsage, args, stdout); err != nil {
 		return err
 	}
@@ -166,6 +178,20 @@ func up(ctx context.Context, args []string, stdout io.Writer) error {
 	if _, err := local.Up(ctx, d, opt, stdout); err != nil {
 		return err
 	}
+	route := ""
+	if !noSample && opt.Wait > 0 {
+		// The sample is a courtesy: Runnel is installed whether or not it
+		// starts.
+		r, err := startSample(ctx, stdout)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			fmt.Fprintf(stdout, "The sample Run did not start (%v); Runnel itself is installed. Try: runnel recipe apply first-pipeline --local --project demo --env dev --create --install-rills --run\n", err)
+		default:
+			route = r
+		}
+	}
 	fmt.Fprintln(stdout, "For an agent: runnel mcp --local")
 	fmt.Fprintln(stdout, "Stop it with: runnel down   (keeps your data; --delete-data removes it)")
 	if noConsole {
@@ -177,7 +203,7 @@ func up(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, "Ctrl-C closes the console; Runnel keeps running.")
-	err = runConsole(ctx, consolecli.Options{Target: target, Open: true, Wait: opt.Wait}, stdout)
+	err = runConsole(ctx, consolecli.Options{Target: target, Open: true, Wait: opt.Wait, Route: route}, stdout)
 	if err != nil && ctx.Err() == nil {
 		return fmt.Errorf("Runnel is installed, but its console did not open: %w", err)
 	}
@@ -262,4 +288,39 @@ func localNodes(kubeconfig string) func(context.Context, io.Writer) {
 			fmt.Fprintf(out, "Node classes: not known (%v)\n", err)
 		}
 	}
+}
+
+// The sample Run of a new cluster: long enough to watch (about a minute),
+// in a project a person would name so themselves.
+const (
+	sampleProject = "demo"
+	sampleEnv     = "dev"
+	sampleRecipe  = "first-pipeline"
+)
+
+var sampleSets = []string{"orders.generate.count=3000", "orders.delayMs=20"}
+
+// sampleTimeout bounds the making of the project, the installing of the
+// rills and the start of the Run; a variable for the tests.
+var sampleTimeout = 3 * time.Minute
+
+func sample(ctx context.Context, stdout io.Writer) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, sampleTimeout)
+	defer cancel()
+	s, err := recipecli.Open(ctx, local.ClusterFlags{Local: true}, io.Discard)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	n, err := s.Projects(ctx)
+	if err != nil || n > 0 {
+		return "", err
+	}
+	fmt.Fprintf(stdout, "A new cluster: starting a sample Run (recipe %s) in project %s, environment %s\n", sampleRecipe, sampleProject, sampleEnv)
+	pipeline, run, err := s.StartRecipe(ctx, sampleRecipe, sampleProject, sampleEnv, sampleSets, stdout)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(stdout, "Run %s started: 3,000 generated orders, about a minute. Find it in the console under project demo.\n", run)
+	return fmt.Sprintf("/projects/%s/%s/pipelines/%s/runs/%s", sampleProject, sampleEnv, pipeline, run), nil
 }

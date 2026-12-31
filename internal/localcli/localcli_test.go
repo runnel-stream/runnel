@@ -72,6 +72,9 @@ users: [{name: NAME, user: {token: t}}]
 `)), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(f.path), "owner"), []byte("abc\n"), 0o600))
 	oldDeps, oldConsole := deps, runConsole
+	oldSample := startSample
+	startSample = func(context.Context, io.Writer) (string, error) { return "", nil }
+	t.Cleanup(func() { startSample = oldSample })
 	deps = func() (local.Deps, error) {
 		return local.Deps{Docker: f, Cluster: f, KubeconfigPath: f.path,
 			Install: func(_ context.Context, _ *rest.Config, opt install.Options, _ io.Writer) error {
@@ -225,4 +228,32 @@ func TestInterrupted(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	require.Equal(t, 1, Main(ctx, []string{"up"}, &stdout, &stderr))
 	require.Contains(t, stderr.String(), "run it again")
+}
+
+func TestUpSample(t *testing.T) {
+	f := setup(t, "v0.2.0")
+	var asked int
+	startSample = func(_ context.Context, out io.Writer) (string, error) {
+		asked++
+		return "/projects/demo/dev/pipelines/first-pipeline/runs/r1", nil
+	}
+	code, _, errOut := call("up")
+	require.Equal(t, 0, code, errOut)
+	require.Equal(t, "/projects/demo/dev/pipelines/first-pipeline/runs/r1", f.console.Route, "the console opens on the Run")
+
+	code, _, _ = call("up", "--no-sample")
+	require.Equal(t, 0, code)
+	require.Equal(t, 1, asked, "--no-sample starts none")
+	require.Empty(t, f.console.Route)
+
+	code, _, _ = call("up", "--wait", "0")
+	require.Equal(t, 0, code)
+	require.Equal(t, 1, asked, "without waiting for Runnel there is nothing to start a Run on")
+
+	// A sample that does not start costs the installation nothing.
+	startSample = func(context.Context, io.Writer) (string, error) { return "", errors.New("no rill") }
+	code, out, errOut := call("up")
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "The sample Run did not start (no rill); Runnel itself is installed.")
+	require.Empty(t, f.console.Route)
 }

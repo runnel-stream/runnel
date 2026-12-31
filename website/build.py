@@ -116,7 +116,7 @@ HOME = '''<section class="hero"><div class="wrap">
   <pre style="max-width:720px;margin-top:28px;font-size:15px;padding:22px 24px"><code><span class="c"># all you need is Docker</span>
 brew install runnel-stream/tap/runnel
 runnel up</code></pre>
-  <p class="note" style="margin-top:10px;max-width:none">One more command runs <a href="/docs/first-pipeline">your first pipeline</a>. No cluster yet? The CLI creates a small one on your machine. <code style="white-space:nowrap">runnel install</code> uses a cluster of your own.</p>
+  <p class="note" style="margin-top:10px;max-width:none">It starts a first Run and opens the console on it. Then <code style="white-space:nowrap">runnel demo</code> deletes a pod in the middle of a Run and checks that no row was lost. <a href="/docs/first-pipeline">Your first pipeline</a> goes through it step by step. No cluster yet? The CLI creates a small one on your machine. <code style="white-space:nowrap">runnel install</code> uses a cluster of your own.</p>
 </div></section>
 
 <section><div class="wrap">

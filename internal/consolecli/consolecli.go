@@ -52,6 +52,9 @@ type Options struct {
 	Context    string // the context; empty: the kubeconfig's current one
 	Port       int    // the local port; 0 picks a free one
 	Open       bool   // open the link in the default browser
+	// Route, when set, is the page of the console the link opens: its route
+	// after the #, as /projects/demo/dev.
+	Route string
 	// In, when set (a terminal), prints a new link on each Enter.
 	In io.Reader
 	// Wait is how long to keep trying a console that does not answer yet; 0
@@ -86,7 +89,7 @@ func Run(ctx context.Context, opt Options, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return serve(ctx, &KubeForwarder{Config: cfg, Local: target.Local}, token, serveOptions{Local: target.Local, Port: opt.Port, Open: opt.Open, In: opt.In, Wait: opt.Wait}, out)
+	return serve(ctx, &KubeForwarder{Config: cfg, Local: target.Local}, token, serveOptions{Local: target.Local, Port: opt.Port, Open: opt.Open, In: opt.In, Wait: opt.Wait, Route: opt.Route}, out)
 }
 
 // QuietClientGo keeps client-go's own logging (klog, API warnings,
@@ -162,6 +165,7 @@ type serveOptions struct {
 	Open  bool
 	In    io.Reader
 	Wait  time.Duration
+	Route string // see Options.Route
 }
 
 // retryInterval is the pause between two tries within serveOptions.Wait; a
@@ -256,7 +260,13 @@ func serve(ctx context.Context, fw Forwarder, token string, o serveOptions, out 
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("http://127.0.0.1:%d/?key=%s", port, key), nil
+		u := fmt.Sprintf("http://127.0.0.1:%d/?key=%s", port, key)
+		if o.Route != "" {
+			// The fragment never reaches a server; the browser keeps it
+			// over the redirect that spends the key.
+			u += "#" + o.Route
+		}
+		return u, nil
 	}
 	u, err := link()
 	if err != nil {

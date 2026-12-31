@@ -27,6 +27,10 @@ says what it makes and where the data is kept.
 the console and leaves Runnel running. Use a second terminal for the next
 step, or start it with `runnel up --no-console`.
 
+On a new cluster it also starts a first Run for you, of the same pipeline
+as in the next step with 3,000 orders, and opens the console on it:
+`--no-sample` leaves that out. The next step does by hand what `up` did.
+
 ## 3. Run a pipeline
 
 ```sh
@@ -58,6 +62,10 @@ Run first-pipeline-1798452269 succeeded in 21s
   csv     succeeded  wrote 23.0 KiB
   end     succeeded  wrote 0 B
 ```
+
+This is the output on an empty cluster (`runnel up --no-sample`). After
+the sample Run of `runnel up` the first three lines are missing: the
+environment and the rills are there already.
 
 On the Mac this page was written on, with the images downloaded already,
 `runnel up` took 65 seconds and this command 31.

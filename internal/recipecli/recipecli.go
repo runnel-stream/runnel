@@ -654,20 +654,11 @@ func apply(ctx context.Context, c *Client, r recipes.Recipe, objs []object, runP
 // startRun starts a Run of the pipeline and waits until it has ended; a
 // Run that did not succeed is an error.
 func startRun(ctx context.Context, c *Client, envPath, pipeline string, runParams map[string]any, o *options, where string, stdout io.Writer) error {
-	body := map[string]any{"pipeline": pipeline}
-	if runParams != nil {
-		body["params"] = runParams
-	}
-	code, answer, err := c.call(ctx, http.MethodPost, envPath+"/runs", body)
+	name, err := postRun(ctx, c, envPath, pipeline, runParams)
 	if err != nil {
 		return err
 	}
-	var started struct {
-		Name string `json:"name"`
-	}
-	if code != http.StatusCreated || json.Unmarshal(answer, &started) != nil || started.Name == "" {
-		return fmt.Errorf("starting a Run: %s", apiMessage(code, answer))
-	}
+	started := struct{ Name string }{name}
 	fmt.Fprintf(stdout, "Run %s started\n", started.Name)
 	type node struct {
 		ID    string `json:"id"`

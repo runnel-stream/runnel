@@ -27,6 +27,7 @@ import (
 	"runnel.stream/runnel/internal/consolecli"
 	"runnel.stream/runnel/internal/costcli"
 	"runnel.stream/runnel/internal/credcli"
+	"runnel.stream/runnel/internal/democli"
 	"runnel.stream/runnel/internal/install"
 	"runnel.stream/runnel/internal/localcli"
 	"runnel.stream/runnel/internal/mcpcli"
@@ -49,6 +50,7 @@ runnel credential creates, rotates, deletes and lists Credentials; see 'runnel c
 runnel runs lists runs, shows one and prints a node's log; see 'runnel runs --help'.
 runnel cost prints what the cluster's machines cost (an estimate); see 'runnel cost --help'.
 runnel recipe lists ready-made pipelines and applies one to an environment; see 'runnel recipe --help'.
+runnel demo shows a Run that survives the loss of a pod, on the cluster of runnel up; see 'runnel demo --help'.
 runnel version prints the version of this binary.
 
 `
@@ -65,7 +67,7 @@ func localSignals() []os.Signal {
 }
 
 // run dispatches the top-level commands. Everything but up, down, status,
-// install, console, mcp, credential, runs, cost, recipe and version goes to queuecli, which
+// install, console, mcp, credential, runs, cost, recipe, demo and version goes to queuecli, which
 // keeps its own usage and errors.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) > 0 {
@@ -102,6 +104,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return recipecli.Main(ctx, args[1:], stdout, stderr)
+		case "demo":
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return democli.Main(ctx, args[1:], stdout, stderr)
 		case "version", "-version", "--version":
 			fmt.Fprintln(stdout, "runnel", install.CLIVersion())
 			return 0

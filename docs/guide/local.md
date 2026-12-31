@@ -18,6 +18,7 @@ in `deploy/README.md`.
 
 - [What it needs](#what-it-needs)
 - [Start it: runnel up](#start-it-runnel-up)
+- [See a Run survive a lost pod: runnel demo](#see-a-run-survive-a-lost-pod-runnel-demo)
 - [See it: runnel status](#see-it-runnel-status)
 - [Stop it: runnel down](#stop-it-runnel-down)
 - [The other commands: --local](#the-other-commands---local)
@@ -44,6 +45,11 @@ $ runnel up
 Docker: ok (… CPUs, … GiB)
 Creating the local cluster runnel-local ... done
 Installing Runnel 0.1.0 ... done
+A new cluster: starting a sample Run (recipe first-pipeline) in project demo, environment dev
+Environment dev of project demo made; waiting until it is Ready
+Rill js@0.2.1 installed
+Rill json-csv@0.1.1 installed
+Run first-pipeline-… started: 3,000 generated orders, about a minute. Find it in the console under project demo.
 For an agent: runnel mcp --local
 Stop it with: runnel down   (keeps your data; --delete-data removes it)
 Ctrl-C closes the console; Runnel keeps running.
@@ -62,6 +68,14 @@ and serves it until you press Ctrl-C. **Ctrl-C closes the console only: the
 cluster, and the runs in it, go on.** Open the console again with `runnel
 console --local`, and stop the cluster with `runnel down`.
 
+On a cluster that has no project yet, `up` also starts a sample Run, so
+that the console has something to show: it makes the project `demo` with
+the environment `dev`, installs the two rills the recipe `first-pipeline`
+needs, starts a Run of it with 3,000 orders (about a minute), and opens the
+console on that Run. If the sample does not start, `up` says why and goes
+on: Runnel is installed either way. A cluster that already has a project
+gets no sample, and `--no-sample` leaves a new one empty.
+
 You can run `runnel up` again at any time. With a newer `runnel` binary it
 brings the installed Runnel to that version. A released binary does not
 install over a newer Runnel; a development build installs over any release,
@@ -74,12 +88,51 @@ from the console (see [Rills](rills.md)).
 | Flag | Default | Meaning |
 |---|---|---|
 | `--no-console` | off | end once Runnel is available, without the console |
+| `--no-sample` | off | start no sample Run on a cluster that has no project yet |
 | `--tag T` | the version of the binary, without its `v` | the tag of Runnel's images. A binary that is not a release has no default and needs the flag |
 | `--registry R` | `ghcr.io/runnel-stream` | the registry of Runnel's images |
 | `--wait D` | `5m` | how long to wait for Runnel to be available. The installer and then `runnel up` itself each wait this long at most, so it can take up to twice the time. With `0` it does not wait: Runnel may not run yet when `up` ends, and the console may not open |
 
 If the first pull takes longer than `--wait`, run `runnel up` again: it goes
 on where the first one stopped.
+
+## See a Run survive a lost pod: runnel demo
+
+```text
+$ runnel demo
+Starting a Run of three nodes in project demo, environment dev: orders writes 3,000 rows, work marks each, end takes them
+Run survive-1798677746 started (about 1m0s). Watch it: runnel console --local
+work is writing; its pod is deleted in 15s
+Deleted pod survive-1798677746-351852f8-work-1 without warning, after work had written 54.5 KiB
+  work: backoff, attempt 1, has written 57.5 KiB
+  work: running, attempt 2, has written 57.5 KiB
+Run survive-1798677746 succeeded
+  orders  succeeded  attempt 1  wrote 138.5 KiB
+  work    succeeded  attempt 2  wrote 169.0 KiB
+  end     succeeded  attempt 1  wrote 0 B
+Checked what work wrote: rows 1 to 3,000, each once and in order. None lost, none twice.
+```
+
+This is a recorded run on one Mac (Runnel 0.3.9 images), with the progress
+lines shortened.
+
+`runnel demo` starts a Run of three nodes in project `demo`, environment
+`dev` (made when missing): `orders` writes numbered rows, `work` marks each
+with a JavaScript function, `end` takes them. After `work` has written for
+15 seconds the command deletes its pod with no grace period, which is what
+the node sees when its machine is taken away. Runnel starts the node again
+and it reads on from the row it had reached; `orders` and `end` keep
+running meanwhile. At the end the command downloads everything `work`
+wrote and checks that the rows are 1 to N, each once, in order. It exits
+with 1 when the Run fails or a row is missing or doubled.
+
+It deletes a pod in the cluster of `runnel up` and in no other: it takes no
+`--kubeconfig` and no `--context`. `--rows N` (1000 to 20000, default 3000)
+sets how long the Run takes, at 20 ms a row.
+
+What it does not show: the loss of the whole machine with the coordinator
+on it (the local cluster has one node), and a node that keeps state of its
+own between rows.
 
 ## See it: runnel status
 

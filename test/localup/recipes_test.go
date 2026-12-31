@@ -90,7 +90,7 @@ func TestRecipes(t *testing.T) {
 			t.Errorf("runnel down --delete-data: exit %d; the local cluster may be left: run it by hand", code)
 		}
 	})
-	require.Zero(t, runnel(ctx, t, "up", "--tag", tag, "--no-console", "--wait", upWait), "runnel up")
+	require.Zero(t, runnel(ctx, t, "up", "--tag", tag, "--no-console", "--no-sample", "--wait", upWait), "runnel up")
 
 	password := startServers(ctx, t)
 	credDir := t.TempDir()

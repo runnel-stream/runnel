@@ -31,9 +31,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"runnel.stream/runnel/internal/consolecli"
+	"runnel.stream/runnel/internal/democli"
 	"runnel.stream/runnel/internal/local"
 	"runnel.stream/runnel/internal/localcli"
 	pl "runnel.stream/runnel/internal/pipeline"
+	"runnel.stream/runnel/internal/recipecli"
 )
 
 const (
@@ -88,7 +90,7 @@ func TestUpDownUp(t *testing.T) {
 		}
 	})
 
-	up := []string{"up", "--tag", tag, "--no-console", "--wait", upWait}
+	up := []string{"up", "--tag", tag, "--no-console", "--no-sample", "--wait", upWait}
 	require.Zero(t, runnel(ctx, t, up...), "the first runnel up")
 	require.Zero(t, runnel(ctx, t, "status"))
 
@@ -380,4 +382,51 @@ func openConsole(ctx context.Context, t *testing.T) (c *client, closeConsole fun
 	resp.Body.Close()
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode, "opening the console's link")
 	return &client{t: t, origin: link[1], hc: hc}, closeConsole
+}
+
+// TestSampleAndDemo: runnel up on a new cluster starts the sample Run, which
+// succeeds; runnel demo then deletes a pod of its Run and finds every row.
+func TestSampleAndDemo(t *testing.T) {
+	tag := os.Getenv(tagEnv)
+	if tag == "" {
+		t.Fatalf("set %s to the tag of published images, for example 0.1.0", tagEnv)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	t.Cleanup(stop)
+	ctx, cancel := context.WithTimeout(ctx, testLimit)
+	defer cancel()
+	if nodeExists(ctx, t) {
+		t.Fatalf("a container %s exists already; this test makes and deletes that cluster and does not touch one it did not make", local.NodeContainer)
+	}
+	t.Cleanup(func() {
+		if code := runnel(context.Background(), t, "down", "--delete-data"); code != 0 {
+			t.Errorf("runnel down --delete-data: exit %d; the local cluster may be left: run it by hand", code)
+		}
+	})
+	var out bytes.Buffer
+	code := localcli.Main(ctx, []string{"up", "--tag", tag, "--no-console", "--wait", upWait}, &out, &out)
+	t.Logf("$ runnel up (exit %d)\n%s", code, out.String())
+	require.Zero(t, code)
+	m := regexp.MustCompile(`Run (first-pipeline-\S+) started`).FindStringSubmatch(out.String())
+	require.NotNil(t, m, "runnel up names the sample Run it started")
+
+	s, err := recipecli.Open(ctx, local.ClusterFlags{Local: true}, io.Discard)
+	require.NoError(t, err)
+	defer s.Close()
+	require.Eventually(t, func() bool {
+		r, found, err := s.Run(ctx, "demo", "dev", m[1])
+		require.NoError(t, err)
+		if found && r.Ended() {
+			require.Equal(t, "succeeded", r.Phase, r.Message)
+			return true
+		}
+		return false
+	}, runWait, pollEvery, "the sample Run to end")
+
+	out.Reset()
+	code = democli.Main(ctx, nil, &out, &out)
+	t.Logf("$ runnel demo (exit %d)\n%s", code, out.String())
+	require.Zero(t, code)
+	require.Contains(t, out.String(), "None lost, none twice.")
+	require.Contains(t, out.String(), "attempt 2", "the node was started again")
 }
