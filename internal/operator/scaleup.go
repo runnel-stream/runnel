@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"runnel.stream/runnel/api/v1alpha1"
+	"runnel.stream/runnel/internal/coord"
 )
 
 // This file says why a pod waits for a machine: what the cluster autoscaler
@@ -122,6 +123,42 @@ func unscheduled(pod *corev1.Pod) bool {
 	}
 	c := condition(pod, corev1.PodScheduled)
 	return c != nil && c.Status == corev1.ConditionFalse
+}
+
+// roomMessages puts into st, the next status of a Running run, that the run
+// waits for room on the coordinator: on every node whose pod runs with
+// nothing else to say, and on the run when it has no message. The
+// coordinator says so only when asked, which most passes do not: between two
+// readings the message of the status before stays.
+func roomMessages(was v1alpha1.RunStatus, st *v1alpha1.RunStatus, cv coordView) {
+	why := cv.status.Waiting
+	if known := cv.read && cv.err == nil; !known {
+		why = roomMessage(was)
+	}
+	said := false
+	for i := range st.Nodes {
+		ns := &st.Nodes[i]
+		if strings.HasPrefix(ns.Message, coord.WaitingForRoom) {
+			ns.Message = "" // an older reading's, on a node this pass left as it was
+		}
+		if why != "" && ns.Phase == v1alpha1.NodeRunning && ns.Message == "" {
+			ns.Message, said = why, true
+		}
+	}
+	if said && st.Message == "" {
+		st.Message = why
+	}
+}
+
+// roomMessage is what st says of waiting for room on the coordinator; ""
+// when it says nothing of it.
+func roomMessage(st v1alpha1.RunStatus) string {
+	for i := range st.Nodes {
+		if m := st.Nodes[i].Message; strings.HasPrefix(m, coord.WaitingForRoom) {
+			return m
+		}
+	}
+	return ""
 }
 
 // waitingMessage is the message of a Running run with status st: the first

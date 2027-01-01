@@ -30,6 +30,11 @@ const (
 	metricSessions = coordPrefix + "sessions" // live shim sessions
 	metricBuffered = coordPrefix + "buffered" // bytes received, not yet durable
 	metricMembers  = coordPrefix + "members"  // coordinator replicas in the membership
+	// The memory budget (budget.go): what the runs may reserve, what they
+	// do, and the runs that wait for room.
+	metricBudget      = coordPrefix + "run_memory_budget"
+	metricReserved    = coordPrefix + "run_memory_reserved"
+	metricRunsWaiting = coordPrefix + "runs_waiting"
 	// metricCacheBytes is the size of the objects the segment cache keeps.
 	metricCacheBytes = coordPrefix + "segment_cache"
 
@@ -198,6 +203,9 @@ func NewMetrics(mp metric.MeterProvider, runLabel bool) (*Metrics, error) {
 	sessions := gauge(metricSessions, "", "live shim sessions")
 	buffered := gauge(metricBuffered, unitBytes, "bytes received from producers and not yet durable")
 	members := gauge(metricMembers, "", "coordinator replicas in this replica's view of the membership")
+	budget := gauge(metricBudget, unitBytes, "memory the runs held at once may reserve; 0 without a --memory-limit")
+	reserved := gauge(metricReserved, unitBytes, "memory the runs held in memory reserve; above the budget only for one run larger than it, held alone")
+	waiting := gauge(metricRunsWaiting, "", "runs not loaded because the memory budget has no room for them")
 	cacheBytes := gauge(metricCacheBytes, unitBytes, "bytes of the objects the segment cache keeps; the newest segment of each stream, and the segment or part each reader reads, are kept even when they have left the cache, and are then not counted")
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
@@ -208,13 +216,16 @@ func NewMetrics(mp metric.MeterProvider, runLabel bool) (*Metrics, error) {
 			o.ObserveInt64(runs, int64(g.runs))
 			o.ObserveInt64(sessions, int64(g.sessions))
 			o.ObserveInt64(buffered, g.buffered)
+			o.ObserveInt64(budget, g.budget)
+			o.ObserveInt64(reserved, g.reserved)
+			o.ObserveInt64(waiting, int64(g.waiting))
 		}
 		if f := x.members.Load(); f != nil {
 			o.ObserveInt64(members, int64((*f)()))
 		}
 		o.ObserveInt64(cacheBytes, x.cacheBytes.Load())
 		return nil
-	}, runs, sessions, buffered, members, cacheBytes)
+	}, runs, sessions, buffered, members, budget, reserved, waiting, cacheBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -455,8 +466,8 @@ func (m *Metrics) historyDroppedChunk(kind string) {
 
 // processGauges are the values of the gauges that read the server.
 type processGauges struct {
-	runs, sessions int
-	buffered       int64
+	runs, sessions, waiting    int
+	buffered, budget, reserved int64
 }
 
 // gauges reads the server's gauges. Server.mu, each runState.mu and each
@@ -464,7 +475,8 @@ type processGauges struct {
 // held across a store call.
 func (s *Server) gauges() processGauges {
 	s.mu.Lock()
-	g := processGauges{runs: len(s.runs), sessions: len(s.sessions)}
+	g := processGauges{runs: len(s.runs), sessions: len(s.sessions), budget: s.budget.total}
+	g.reserved, g.waiting = s.budget.read(s.cfg.Segment.Now())
 	runs := make([]*runState, 0, len(s.runs))
 	for _, r := range s.runs {
 		runs = append(runs, r)

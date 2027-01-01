@@ -25,6 +25,9 @@ type runState struct {
 	// when it was loaded, by the server's clock.
 	mx       *runMx
 	loadedAt time.Time
+	// room is what the run holds of the memory budget; set before the run
+	// is added to the server, never replaced.
+	room *roomAccount
 	// trace is what the run's session spans share; nil: they are not
 	// exported.
 	trace *runTrace
@@ -32,6 +35,10 @@ type runState struct {
 	mu      sync.Mutex
 	nodes   map[string]*nodeState
 	dropped bool // fenced or shut down; the state must not be used further
+	torn    bool // dropped, and its logs and workers have stopped (tornDown)
+	// reports counts the ReplicaFailed calls on a run loaded for them
+	// (roomAccount.borrowed).
+	reports int
 	// evicted is closed once an eviction has removed the run from the
 	// server; nil until evict is called.
 	evicted chan struct{}
@@ -346,7 +353,8 @@ func (r *runState) statusLocked(node string) (NodeStatus, bool) {
 // parallel node included, gets msg (nil: closed quietly), and leases are
 // forgotten.
 // It returns a channel per worker and loop, closed once it has stopped, and
-// the logs, for the caller to wait for and close. Only the first call acts.
+// the logs, for the caller to wait for and close. Only the first call acts;
+// any other returns nil (the first always has the janitor's channel).
 func (r *runState) drop(msg *wire.ErrorMsg) ([]<-chan struct{}, []*stream.Log) {
 	r.mu.Lock()
 	if r.dropped {
@@ -436,9 +444,34 @@ func (r *runState) supersededHere(n *nodeState, own, newest int, what string) bo
 // the checkpoint workers, as a worker calls it.
 func (r *runState) fence() {
 	r.srv.forgetRun(r)
-	_, logs := r.drop(&wire.ErrorMsg{Kind: wire.KindNotOwner, Message: "run fenced by another writer"})
+	workers, logs := r.drop(&wire.ErrorMsg{Kind: wire.KindNotOwner, Message: "run fenced by another writer"})
+	if workers == nil {
+		return // dropped before: that call gives the memory back
+	}
 	for _, l := range logs {
 		_ = l.Close()
+	}
+	go func() {
+		for _, done := range workers {
+			<-done
+		}
+		r.tornDown()
+	}()
+}
+
+// tornDown records that the dropped run's logs and workers have stopped. The
+// run's memory goes back to the budget then, or when the last of its sessions
+// ends, which may still hold frames and buffers.
+func (r *runState) tornDown() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.torn = true
+	r.giveBackLocked()
+}
+
+func (r *runState) giveBackLocked() {
+	if r.torn && r.live == 0 {
+		r.srv.budget.close(r.room)
 	}
 }
 
@@ -447,7 +480,8 @@ func (r *runState) fence() {
 // checkpoint workers and only then removes the run from the server. Until
 // then a HELLO meets the dropped state and is answered ERROR{not_owner},
 // so a reload never overlaps a write of this state. The returned channel
-// is closed once the run is removed; every call returns the same one.
+// is closed once the run is removed; every call returns the same one. The
+// run's memory is given back once its sessions have ended too (tornDown).
 func (r *runState) evict(msg *wire.ErrorMsg) <-chan struct{} {
 	r.mu.Lock()
 	if r.evicted != nil {
@@ -468,6 +502,9 @@ func (r *runState) evict(msg *wire.ErrorMsg) <-chan struct{} {
 			<-done
 		}
 		r.srv.forgetRun(r)
+		if workers != nil {
+			r.tornDown()
+		}
 	}()
 	return ch
 }

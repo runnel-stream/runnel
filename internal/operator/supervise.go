@@ -258,6 +258,7 @@ func supervise(run *v1alpha1.Run, obs observation, lim limits) decision {
 		// The message of a Running run is this alone: a run left alone in
 		// a namespace no longer enrolled does not come here.
 		d.status.Message = waitingMessage(d.status, obs.pods)
+		roomMessages(run.Status, &d.status, obs.coord)
 		d.deletes = superseded(d.status, obs.pods)
 		for _, p := range d.surplus {
 			d.deletes = append(d.deletes, p)

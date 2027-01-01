@@ -452,3 +452,25 @@ func TestCoordFailureLost(t *testing.T) {
 	require.Equal(t, ExitFatal, x.code)
 	require.Nil(t, coordFailure(&wire.ErrorMsg{Kind: wire.KindStore, Message: "slow"}), "store is retried")
 }
+
+// TestShimWaitsForRoom: a coordinator without room for the run is asked
+// again however often it says so, the process starts only once the run is
+// loaded, and the wait costs no exit, so no attempt.
+func TestShimWaitsForRoom(t *testing.T) {
+	addr, conns := fakeCoord(t)
+	started := filepath.Join(t.TempDir(), "started")
+	r := (&env{t: t}).runWith(Options{CoordinatorAddr: addr, Token: "sink#1", Command: []string{"touch", started},
+		after: fastBackoff, redialAfter: fastBackoff, ReconnectMax: 5 * time.Second})
+	for range 50 {
+		f := nextConn(t, conns)
+		await[wire.Hello](f)
+		f.write(&wire.ErrorMsg{Kind: wire.KindNoRoom, Message: coord.WaitingForRoom})
+	}
+	f := nextConn(t, conns)
+	await[wire.Hello](f)
+	require.NoFileExists(t, started)
+	require.Contains(t, r.stderr.String(), coord.WaitingForRoom)
+	f.write(&wire.HelloAck{Mode: string(replay), Epoch: 1, HasInput: true})
+	require.Eventually(t, func() bool { _, err := os.Stat(started); return err == nil }, waitFor, 5*time.Millisecond)
+	r.kill()
+}

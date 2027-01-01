@@ -37,6 +37,10 @@ const (
 	// shim that lists names.FeatureLost; any other gets KindProtocol with
 	// the same message.
 	KindLost = "lost"
+	// KindNoRoom: the coordinator has no memory to load the run now. The
+	// shim tries again for as long as it takes, as for any kind it does not
+	// know: a shim from before this kind does the same.
+	KindNoRoom = "no_room"
 )
 
 // SegmentRef describes one released segment of an output stream.

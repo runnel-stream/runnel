@@ -218,6 +218,12 @@ func (s *session) claim(h *wire.Held, unseen bool) *wire.ErrorMsg {
 	}
 	l := c.lease
 	if l == nil {
+		if !p.reserveReplicaLocked(s.srv.cfg.Segment.Now()) {
+			// The shim reconnects and claims again. Once the batch is no
+			// longer held back it may go to another replica, and the claim
+			// is then answered DROP: work is repeated, nothing fails.
+			return errMsg(wire.KindNoRoom, "%s: batch %d cannot go on yet", WaitingForRoom, h.Start)
+		}
 		l = &lease{c: c, e: e, since: s.srv.cfg.Segment.Now()}
 		c.lease = l
 		p.leases[l] = struct{}{}

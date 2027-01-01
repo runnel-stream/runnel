@@ -403,6 +403,7 @@ marks it done); until then they are searched for day by day, back
 | What | Limit |
 |---|---|
 | a query | one statement; 10,000 rows (`truncated: true` past them), 32 MiB of answer, 10 seconds; the SQL at most 64 KiB |
+| queries at once | 4 run; up to 32 more wait for their turn, at most 5 seconds each (not counted in a query's 10 seconds); past either, `503` |
 | the runs list | 50 a page by default, 500 at most; 20 label filters |
 | a page of logs or samples (console API) | 500 by default, 1000 at most |
 | `run_logs` (MCP) | 500 lines and 1 MiB per call |

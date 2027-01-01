@@ -28,13 +28,14 @@ const (
 	controlPlaneNode       = ClusterName + "-control-plane"
 )
 
-// labelCoordinatorNode sets workerCoordinatorLabel on node, or removes it.
-func labelCoordinatorNode(ctx context.Context, node string, on bool) error {
-	value := "null"
-	if on {
-		value = `"true"`
+// labelCoordinatorNode sets workerCoordinatorLabel on node to value, or
+// removes it when value is empty.
+func labelCoordinatorNode(ctx context.Context, node, value string) error {
+	v := "null"
+	if value != "" {
+		v = fmt.Sprintf("%q", value)
 	}
-	patch := fmt.Sprintf(`{"metadata":{"labels":{%q:%s}}}`, workerCoordinatorLabel, value)
+	patch := fmt.Sprintf(`{"metadata":{"labels":{%q:%s}}}`, workerCoordinatorLabel, v)
 	return cluster.c.Patch(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node}}, client.RawPatch(types.MergePatchType, []byte(patch)))
 }
 
@@ -59,21 +60,31 @@ func coordinatorsByRole(t *testing.T) (workers map[string][]corev1.Pod, base []c
 
 // TestWorkerCoordinators: runnel install --worker-node-selector over the
 // objects of `make kind-up` puts one coordinator on each labelled node and
-// leaves one base coordinator. Both nodes of the kind cluster are labelled:
+// leaves one base coordinator. Both nodes of the kind cluster are labelled,
+// with a value each, and the flag lists both:
 // the control-plane, where the system and the run's pods are too, and the
 // worker, whose taint the coordinators tolerate. A run is owned by a worker
 // coordinator. Its node then loses the label, as a machine that leaves the
 // pool: the other worker coordinator takes the run over, never the base
-// one, and the run ends as an undisturbed one does. At cleanup the overlay
-// is applied again and the DaemonSet and the labels are removed.
+// one, and the run ends as an undisturbed one does. At cleanup the
+// DaemonSet is removed, the overlay applied again and the labels removed.
 func TestWorkerCoordinators(t *testing.T) {
 	size := sizeFromEnv(t)
 	want := undisturbedDigests(t, size)
 	nodes := []string{controlPlaneNode, WorkerNode}
 
-	// t's context has ended at cleanup. The overlay first: its coordinators
-	// are there before the workers go.
+	// t's context has ended at cleanup. The worker coordinators go first:
+	// the control-plane, which carries the system too, has CPU for the one
+	// there or for the overlay's roll-outs (three coordinators at once and a
+	// second operator), not for both. The base coordinator carries what
+	// runs are left. Foreground: their pods are gone before the roll-outs,
+	// and none is left on the worker, where the node-loss tests refuse to
+	// find a system pod.
 	t.Cleanup(func() {
+		if out, err := cluster.kubectlOutput("-n", names.SystemNamespace, "delete", "daemonset", names.WorkerCoordinatorName,
+			"--ignore-not-found", "--cascade=foreground", "--timeout", "2m"); err != nil {
+			t.Errorf("deleting the DaemonSet %s: %v: %s", names.WorkerCoordinatorName, err, out)
+		}
 		overlay := filepath.Join(cluster.root, OverlayDir)
 		if out, err := cluster.kubectlOutput("apply", "-k", overlay); err != nil {
 			t.Errorf("restoring the overlay with kubectl apply -k %s: %v\n%s", overlay, err, out)
@@ -83,20 +94,15 @@ func TestWorkerCoordinators(t *testing.T) {
 				t.Errorf("rollout of %s after restoring the overlay: %v: %s", app, err, out)
 			}
 		}
-		// Foreground: no coordinator is left on the worker, where the
-		// node-loss tests refuse to find a system pod.
-		if out, err := cluster.kubectlOutput("-n", names.SystemNamespace, "delete", "daemonset", names.WorkerCoordinatorName,
-			"--ignore-not-found", "--cascade=foreground", "--timeout", "2m"); err != nil {
-			t.Errorf("deleting the DaemonSet %s: %v: %s", names.WorkerCoordinatorName, err, out)
-		}
 		for _, n := range nodes {
-			if err := labelCoordinatorNode(context.Background(), n, false); err != nil {
+			if err := labelCoordinatorNode(context.Background(), n, ""); err != nil {
 				t.Errorf("removing the label %s of node %s: %v", workerCoordinatorLabel, n, err)
 			}
 		}
 	})
-	for _, n := range nodes {
-		require.NoError(t, labelCoordinatorNode(ctx(t), n, true), "node %s", n)
+	// A value each, as two pools of machines have.
+	for i, n := range nodes {
+		require.NoError(t, labelCoordinatorNode(ctx(t), n, fmt.Sprintf("pool-%d", i)), "node %s", n)
 	}
 
 	target, err := install.LoadKubeconfig(cluster.kubeconfig, KubeContext)
@@ -118,7 +124,7 @@ func TestWorkerCoordinators(t *testing.T) {
 		"--force-conflicts",
 		"--reapply",
 		"--no-rills",
-		"--worker-node-selector", workerCoordinatorLabel + "=true",
+		"--worker-node-selector", workerCoordinatorLabel + "=pool-0,pool-1",
 		"--worker-toleration", SpotTaintKey + "=true:NoSchedule",
 		"--coordinator-memory-limit", "512Mi", // two and the base fit the test VM
 	}, strings.NewReader(""), &stdout, &stderr, func(string) string { return "" })
@@ -132,6 +138,8 @@ func TestWorkerCoordinators(t *testing.T) {
 	for _, n := range nodes {
 		require.Len(t, workers[n], 1, "worker coordinators on %s", n)
 		require.True(t, podReady(&workers[n][0]), "%s is not ready", workers[n][0].Name)
+		require.Equal(t, names.WorkerPriorityClass, workers[n][0].Spec.PriorityClassName)
+		require.EqualValues(t, 1000000, *workers[n][0].Spec.Priority, "from the PriorityClass")
 	}
 	require.Len(t, base, 1, "base coordinators")
 	require.True(t, podReady(&base[0]), "%s is not ready", base[0].Name)
@@ -160,7 +168,7 @@ func TestWorkerCoordinators(t *testing.T) {
 
 	requireRunning(t, runs, size)
 	began := time.Now()
-	require.NoError(t, labelCoordinatorNode(ctx(t), left, false))
+	require.NoError(t, labelCoordinatorNode(ctx(t), left, ""))
 	t.Logf("node %s, whose coordinator owns the run, lost the label at %s", left, began.Format("15:04:05.000"))
 	waitFor(t, 2*time.Minute, "the other worker coordinator to own the run", func() bool {
 		n := ownerNode()

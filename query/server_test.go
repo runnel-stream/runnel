@@ -165,6 +165,120 @@ func TestQueryTimeout(t *testing.T) {
 	}
 }
 
+// busyServer is a testServer whose slots are all held: free frees one.
+func busyServer(t *testing.T, wait time.Duration) (s *Server, srv *httptest.Server, free func()) {
+	t.Helper()
+	s, srv = testServer(t)
+	s.SlotWait = wait
+	for range maxQueries {
+		s.slots <- struct{}{}
+	}
+	return s, srv, func() { <-s.slots }
+}
+
+// waitWaiting waits until n queries wait for a slot.
+func waitWaiting(t *testing.T, s *Server, n int) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); len(s.waiting) != n; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d queries wait, not %d", len(s.waiting), n)
+		}
+	}
+}
+
+// A query that finds every slot taken waits for one, and its timeout
+// starts only when it runs.
+func TestQueryWaitsForSlot(t *testing.T) {
+	s, srv, free := busyServer(t, time.Minute)
+	s.Timeout = 2 * time.Second
+	codes := make(chan int, 1)
+	go func() {
+		resp, err := http.Post(srv.URL+"/query", "application/json", strings.NewReader(`{"sql":"SELECT 1"}`))
+		if err != nil {
+			codes <- 0
+			return
+		}
+		resp.Body.Close()
+		codes <- resp.StatusCode
+	}()
+	waitWaiting(t, s, 1)
+	time.Sleep(s.Timeout + 100*time.Millisecond) // longer than a query may run
+	select {
+	case code := <-codes:
+		t.Fatalf("answered %d with no slot free", code)
+	default:
+	}
+	free()
+	if code := <-codes; code != http.StatusOK {
+		t.Fatalf("after a slot was freed: %d", code)
+	}
+	waitWaiting(t, s, 0)
+}
+
+func TestQueryRefusedAfterSlotWait(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	s, srv, free := busyServer(t, wait)
+	start := time.Now()
+	resp, err := http.Post(srv.URL+"/query", "application/json", strings.NewReader(`{"sql":"SELECT 1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("%d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	if d := time.Since(start); d < wait {
+		t.Fatalf("refused after %v, before the wait of %v", d, wait)
+	}
+	waitWaiting(t, s, 0)
+	free()
+	if code, _ := post(t, srv, "SELECT 1"); code != http.StatusOK {
+		t.Fatalf("with a slot free again: %d", code)
+	}
+}
+
+func TestQueryRefusedWhenLineFull(t *testing.T) {
+	s, srv, _ := busyServer(t, time.Minute)
+	for range maxWaiting {
+		s.waiting <- struct{}{}
+	}
+	start := time.Now()
+	code, a := post(t, srv, "SELECT 1")
+	if code != http.StatusServiceUnavailable || !strings.Contains(a.Error, "too many queries") {
+		t.Fatalf("%d %+v", code, a)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("refused only after %v", d)
+	}
+}
+
+// A client that goes away while its query waits leaves the line, and
+// takes no slot.
+func TestQueryCancelledLeavesLine(t *testing.T) {
+	s, srv, free := busyServer(t, time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/query", strings.NewReader(`{"sql":"SELECT 1"}`))
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		done <- err
+	}()
+	waitWaiting(t, s, 1)
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled request was answered")
+	}
+	waitWaiting(t, s, 0)
+	free()
+	if n := len(s.slots); n != maxQueries-1 {
+		t.Fatalf("%d slots held, not %d", n, maxQueries-1)
+	}
+}
+
 func TestHealthz(t *testing.T) {
 	ready := false
 	s := &Server{Ready: func() bool { return ready }}

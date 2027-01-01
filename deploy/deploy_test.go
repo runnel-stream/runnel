@@ -22,6 +22,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -132,6 +133,30 @@ func TestManifestsRender(t *testing.T) {
 	require.Equal(t, intstr.FromInt32(1), *ru.MaxSurge)
 	require.Equal(t, intstr.FromInt32(0), *ru.MaxUnavailable)
 	require.Equal(t, ptr.To[int64](30), coordinator.Spec.Template.Spec.TerminationGracePeriodSeconds)
+	// Runnel's own pods go before pods without a priority, and after the
+	// system's. Those of the Deployments evict none: a coordinator scaled up
+	// on a full machine waits rather than cost pipeline pods an attempt. The
+	// worker coordinators may evict; the value is the same, and the
+	// scheduler evicts only pods of a lower priority, so never Runnel's own.
+	pcs := map[string]*schedulingv1.PriorityClass{}
+	for _, u := range of(objs, "PriorityClass") {
+		pcs[u.GetName()] = convert[schedulingv1.PriorityClass](t, u)
+	}
+	require.Len(t, pcs, 2)
+	for name, policy := range map[string]corev1.PreemptionPolicy{
+		names.SystemPriorityClass: corev1.PreemptNever,
+		names.WorkerPriorityClass: corev1.PreemptLowerPriority,
+	} {
+		pc, ok := pcs[name]
+		require.True(t, ok, name)
+		require.Equal(t, int32(1000000), pc.Value, name)
+		require.False(t, pc.GlobalDefault, name)
+		require.NotEmpty(t, pc.Description, name)
+		require.Equal(t, ptr.To(policy), pc.PreemptionPolicy, name)
+	}
+	for _, d := range of(objs, "Deployment") {
+		require.Equal(t, names.SystemPriorityClass, convert[appsv1.Deployment](t, d).Spec.Template.Spec.PriorityClassName, d.GetName())
+	}
 	env := map[string]string{}
 	for _, e := range coordinator.Spec.Template.Spec.Containers[0].Env {
 		if e.ValueFrom != nil && e.ValueFrom.FieldRef != nil {

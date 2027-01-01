@@ -21,7 +21,9 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -110,6 +112,22 @@ func TestInstallAppliesAll(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(uid), console.Spec.Template.Annotations[tokenUIDAnnotation])
 	require.NotContains(t, out, tok, "the token is never printed")
+
+	// Applied before the pods that name it (the API server refuses a pod of
+	// an unknown class), and stored as written.
+	var pc schedulingv1.PriorityClass
+	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: names.SystemPriorityClass}, &pc))
+	require.EqualValues(t, 1000000, pc.Value)
+	require.False(t, pc.GlobalDefault)
+	require.NotNil(t, pc.PreemptionPolicy)
+	require.Equal(t, corev1.PreemptNever, *pc.PreemptionPolicy)
+	for _, name := range append([]string{minioName}, deployments...) {
+		require.Equal(t, pc.Name, getDeployment(t, c, name).Spec.Template.Spec.PriorityClassName, name)
+	}
+	require.Less(t, strings.Index(out, "applied PriorityClass "+pc.Name), strings.Index(out, "applied Deployment "))
+	require.Contains(t, out, "applied PriorityClass "+pc.Name)
+	require.Less(t, strings.Index(out, "applied PriorityClass "+names.WorkerPriorityClass), strings.Index(out, "applied Deployment "))
+	require.Contains(t, out, "applied PriorityClass "+names.WorkerPriorityClass)
 
 	var minio appsv1.Deployment
 	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Namespace: names.SystemNamespace, Name: "minio"}, &minio))
@@ -1510,11 +1528,12 @@ func TestRenderWorkerCoordinators(t *testing.T) {
 			for k, v := range sel {
 				require.Equal(t, v, ds.Spec.Template.Labels[k], k)
 			}
-			require.Equal(t, 1, ds.Spec.UpdateStrategy.RollingUpdate.MaxSurge.IntValue())
-			require.Equal(t, 0, ds.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable.IntValue())
+			require.Equal(t, 0, ds.Spec.UpdateStrategy.RollingUpdate.MaxSurge.IntValue(), "a full machine has no room for a second one")
+			require.Equal(t, 1, ds.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable.IntValue())
 			ps := ds.Spec.Template.Spec
 			require.Equal(t, map[string]string{"pool": "spot"}, ps.NodeSelector, "the workers' placement, not the system's")
 			require.Equal(t, []corev1.Toleration{{Key: "spot", Operator: corev1.TolerationOpEqual, Value: "true", Effect: corev1.TaintEffectNoSchedule}}, ps.Tolerations)
+			require.Equal(t, names.WorkerPriorityClass, ps.PriorityClassName, "it may evict pipeline pods")
 			c := ps.Containers[0]
 			require.Equal(t, "coordinator", c.Name)
 			require.Equal(t, "3Gi", c.Resources.Limits.Memory().String())
@@ -1533,11 +1552,18 @@ func TestRenderWorkerCoordinators(t *testing.T) {
 			require.Equal(t, 0, dep.Spec.Strategy.RollingUpdate.MaxSurge.IntValue())
 			base := dep.Spec.Template.Spec
 			require.Equal(t, map[string]string{"runnel.stream/system": "true"}, base.NodeSelector)
+			require.Equal(t, names.SystemPriorityClass, base.PriorityClassName)
 			require.NotContains(t, dep.Spec.Template.Labels, names.LabelCoordinatorRole, "the Deployment's selector is as it was")
 			bc := base.Containers[0]
 			require.Equal(t, "--base", bc.Args[len(bc.Args)-1])
 			require.Contains(t, bc.Args, "--segment-cache-bytes="+baseCoordinatorCache)
 			require.Less(t, slices.Index(bc.Args, "--segment-cache-bytes=256Mi"), slices.Index(bc.Args, "--segment-cache-bytes="+baseCoordinatorCache), "the later one wins")
+			require.Contains(t, bc.Args, "--queue-requests=8")
+			require.NotContains(t, strings.Join(c.Args, " "), "--queue-requests", "a worker keeps the default")
+			// Pushes of 3 x 8 MiB each, the cache, 35 MiB idle and the run
+			// history's two buffers of 64 MiB fit under the collector's 90%.
+			cache := resource.MustParse(baseCoordinatorCache)
+			require.Less(t, baseCoordinatorQueueRequests*24<<20+cache.Value()+(35+2*64)<<20, baseCoordinatorMemory.Value()/100*90)
 			require.Equal(t, baseCoordinatorMemory.String(), bc.Resources.Limits.Memory().String())
 			require.Equal(t, baseCoordinatorMemory.String(), bc.Resources.Requests.Memory().String())
 		})
@@ -1557,8 +1583,8 @@ func TestWorkerCoordinatorsDefaultsAndRefusals(t *testing.T) {
 		var ds appsv1.DaemonSet
 		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &ds))
 		r := ds.Spec.Template.Spec.Containers[0].Resources
-		require.Equal(t, defaultWorkerCoordinatorMemory.String(), r.Limits.Memory().String())
-		require.Equal(t, defaultWorkerCoordinatorMemory.String(), r.Requests.Memory().String())
+		require.Equal(t, "2Gi", r.Limits.Memory().String())
+		require.Equal(t, "2Gi", r.Requests.Memory().String())
 		require.Empty(t, ds.Spec.Template.Spec.Tolerations)
 	}
 
@@ -1575,6 +1601,76 @@ func TestWorkerCoordinatorsDefaultsAndRefusals(t *testing.T) {
 	bad = baseOptions()
 	bad.WorkerNodeSelector = []string{"nope"}
 	require.ErrorContains(t, bad.Validate(), "--worker-node-selector")
+}
+
+// key=a,b,c: several pools of machines, told apart by one label. A single
+// value stays in the node selector, and every flag must hold.
+func TestRenderWorkerPools(t *testing.T) {
+	placed := func(terms ...string) corev1.PodSpec {
+		t.Helper()
+		opt := baseOptions()
+		opt.WorkerNodeSelector = terms
+		require.NoError(t, opt.Validate())
+		objs, err := render(opt)
+		require.NoError(t, err)
+		i := slices.IndexFunc(objs, func(u *unstructured.Unstructured) bool { return u.GetKind() == "DaemonSet" })
+		require.GreaterOrEqual(t, i, 0)
+		var ds appsv1.DaemonSet
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(objs[i].Object, &ds))
+		return ds.Spec.Template.Spec
+	}
+	oneOf := func(rs ...corev1.NodeSelectorRequirement) *corev1.Affinity {
+		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: rs}}, // one term: its expressions are ANDed
+		}}}
+	}
+	in := func(key string, values ...string) corev1.NodeSelectorRequirement {
+		return corev1.NodeSelectorRequirement{Key: key, Operator: corev1.NodeSelectorOpIn, Values: values}
+	}
+
+	ps := placed("pool=a")
+	require.Equal(t, map[string]string{"pool": "a"}, ps.NodeSelector)
+	require.Nil(t, ps.Affinity, "one value renders as it did before lists")
+
+	ps = placed("pool=a,b,c")
+	require.Empty(t, ps.NodeSelector)
+	require.Equal(t, oneOf(in("pool", "a", "b", "c")), ps.Affinity)
+
+	ps = placed("pool=a,b", "arch=amd64", "example.com/zone=x,y")
+	require.Equal(t, map[string]string{"arch": "amd64"}, ps.NodeSelector)
+	require.Equal(t, oneOf(in("pool", "a", "b"), in("example.com/zone", "x", "y")), ps.Affinity)
+
+	for term, want := range map[string]string{
+		"pool=a,,b":     "an empty value",
+		"pool=a,":       "an empty value",
+		"pool=,":        "an empty value",
+		"pool=a,b c":    "pool=a,b c",
+		"pool=a,a":      "given twice",
+		"=a,b":          "=a,b",
+		"bad key!=a,b":  "bad key!=a,b",
+		"pool=a,b=c":    "pool=a,b=c",
+		"pool,other=ab": "pool,other=ab",
+	} {
+		opt := baseOptions()
+		opt.WorkerNodeSelector = []string{term}
+		err := opt.Validate()
+		require.ErrorContains(t, err, "--worker-node-selector", term)
+		require.ErrorContains(t, err, want, term)
+	}
+	for _, terms := range [][]string{{"pool=a", "pool=b,c"}, {"pool=b,c", "pool=a"}, {"pool=a,b", "pool=c,d"}} {
+		opt := baseOptions()
+		opt.WorkerNodeSelector = terms
+		require.ErrorContains(t, opt.Validate(), "key pool given twice", "%q", terms)
+	}
+
+	// A list is enough for what needs the selector.
+	opt := baseOptions()
+	opt.WorkerNodeSelector, opt.WorkerTolerations = []string{"pool=a,b"}, []string{"spot=true:NoSchedule"}
+	require.NoError(t, opt.Validate())
+	// The flags of Runnel's own pods take no lists.
+	opt = baseOptions()
+	opt.SystemNodeSelector = []string{"pool=a,b"}
+	require.ErrorContains(t, opt.Validate(), "--system-node-selector")
 }
 
 // The options that worker coordinators make meaningless are said, one line
@@ -1648,6 +1744,10 @@ func TestWaitWorkers(t *testing.T) {
 		"available":  {ds(3, 3, 3), "is available on 3 machines", ""},
 		"no machine": {ds(0, 0, 0), "no machine matches", ""},
 		"old pods":   {ds(3, 1, 3), "", "3 of 3 available, 1 updated"},
+		// Mid-upgrade: one machine's old pod has stopped, its new one is not
+		// up yet.
+		"replacing": {ds(3, 2, 2), "", "2 of 3 available, 2 updated"},
+		"last one":  {ds(3, 3, 2), "", "2 of 3 available, 3 updated"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -1701,6 +1801,19 @@ func TestInstallWorkerCoordinators(t *testing.T) {
 	require.NotContains(t, install(t, cfg, opt), same)
 	require.Equal(t, map[string]string{"pool": "other"}, daemonSet().Spec.Template.Spec.NodeSelector)
 
+	// To several pools and back: nothing of the placement before stays.
+	opt.WorkerNodeSelector = []string{"pool=a,b"}
+	require.NotContains(t, install(t, cfg, opt), same)
+	ps := daemonSet().Spec.Template.Spec
+	require.Empty(t, ps.NodeSelector)
+	require.Equal(t, []string{"a", "b"}, ps.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions[0].Values)
+	require.Contains(t, install(t, cfg, opt), same)
+	opt.WorkerNodeSelector = []string{"pool=other"}
+	require.NotContains(t, install(t, cfg, opt), same)
+	ps = daemonSet().Spec.Template.Spec
+	require.Equal(t, map[string]string{"pool": "other"}, ps.NodeSelector)
+	require.True(t, ps.Affinity == nil || ps.Affinity.NodeAffinity == nil, "%v", ps.Affinity)
+
 	require.NoError(t, c.Delete(context.Background(), daemonSet()))
 	require.NotContains(t, install(t, cfg, opt), same)
 	ds = daemonSet()
@@ -1721,8 +1834,8 @@ func TestInstallWorkerCoordinators(t *testing.T) {
 
 // What selects the coordinator's pods selects the workers too: the Service,
 // the coordinator's NetworkPolicy and the development MinIO's. A worker's
-// pod takes no port of its machine, so that two fit beside each other
-// during an update (maxSurge).
+// pod takes no port of its machine, so that nothing else on the machine can
+// keep it from being scheduled.
 func TestWorkerCoordinatorsAreSelected(t *testing.T) {
 	opt := baseOptions()
 	opt.WorkerNodeSelector = []string{"pool=spot"}

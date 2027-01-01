@@ -618,7 +618,7 @@ func (f *fakeCoord) RunStatus(ctx context.Context, namespace, runUID string) (co
 		return coordapi.RunStatus{}, false, f.statusErr
 	}
 	st, ok := f.statuses[coordKey(namespace, runUID)]
-	return st, ok, nil
+	return st, ok && st.Waiting == "", nil // a waiting run is not held
 }
 
 func (f *fakeCoord) Evict(_ context.Context, namespace, runUID string, e *coord.Ended) error {

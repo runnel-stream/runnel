@@ -19,6 +19,8 @@ spec:
         app.kubernetes.io/name: minio
         app.kubernetes.io/part-of: runnel
     spec:
+      # As Runnel's own pods (../base/priority.yaml).
+      priorityClassName: runnel-services
       # The MinIO image runs as this user; the bucket directory below must
       # belong to it.
       securityContext:

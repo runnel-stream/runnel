@@ -19,6 +19,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"runnel.stream/runnel/api/v1alpha1"
+	"runnel.stream/runnel/internal/coord"
+	"runnel.stream/runnel/internal/coordapi"
 	"runnel.stream/runnel/internal/names"
 )
 
@@ -389,4 +391,46 @@ func TestWaitingRunWithoutTheEventsRight(t *testing.T) {
 	clock.Advance(scaleUpEvery)
 	pass()
 	require.Contains(t, r.getRun(runName).Status.Message, "GCE out of resources")
+}
+
+// TestRunWaitsForRoomOnTheCoordinator: what the coordinator says of a run it
+// has no room for is the message of the run and of its running nodes, stays
+// between two readings without a write, counts as no failure, and goes once
+// the run is loaded.
+func TestRunWaitsForRoomOnTheCoordinator(t *testing.T) {
+	t.Parallel()
+	s := newExampleSupEnv(t)
+	why := coord.WaitingForRoom + ": this run reserves 84 MiB"
+	s.coord.SetStatus(s.ns, string(s.run.UID), coordapi.RunStatus{Waiting: why})
+	s.passOK()
+	require.Empty(t, s.getRun(runName).Status.Message, "not read yet")
+
+	s.clock.Advance(ProgressInterval(0))
+	s.passOK()
+	run := s.getRun(runName)
+	require.Equal(t, why, run.Status.Message)
+	for _, n := range run.Status.Nodes {
+		require.Equal(t, v1alpha1.NodeRunning, n.Phase)
+		require.Equal(t, why, n.Message, n.ID)
+	}
+	for range 3 {
+		s.clock.Advance(time.Second)
+		s.passOK()
+	}
+	s.clock.Advance(ProgressInterval(0))
+	s.passOK()
+	require.Equal(t, 2, s.runStatusCalls())
+	require.Equal(t, run.ResourceVersion, s.getRun(runName).ResourceVersion, "nothing new, nothing written")
+	require.Len(t, s.pods(), 3)
+	require.Zero(t, s.node("fetch").ConsecutiveFailures)
+
+	s.coord.SetStatus(s.ns, string(s.run.UID), exampleCoord())
+	s.clock.Advance(ProgressInterval(0))
+	s.passOK()
+	run = s.getRun(runName)
+	require.Empty(t, run.Status.Message)
+	for _, n := range run.Status.Nodes {
+		require.Empty(t, n.Message, n.ID)
+	}
+	require.NotNil(t, s.node("fetch").Ports)
 }

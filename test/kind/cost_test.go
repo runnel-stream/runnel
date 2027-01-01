@@ -276,7 +276,14 @@ func TestCostOnKind(t *testing.T) {
 			"maxConcurrent": 3, "maxAttempts": 1, "keepRuns": "15m"},
 	})
 
-	// 4. The burn run on the worker, and the queue's items beside it.
+	// 4. The burn run on the worker, and the queue's items beside it. The
+	// meter starts with the first whole minute its operator leads for, and
+	// an earlier test may just have restarted the operator
+	// (TestInstallOnKind does): an item that began and ended before that
+	// minute has no points, so the queue's ended runs would not count it.
+	waitFor(t, costMinuteWait, "the meter to record its first minute", func() bool {
+		return len(costTicks(c, testStart)) > 0
+	})
 	run := &v1.Run{
 		ObjectMeta: metav1.ObjectMeta{Namespace: costNamespace, Name: costBurnPipeline + "-" + randHex(3)},
 		Spec:       v1.RunSpec{PipelineRef: corev1.LocalObjectReference{Name: costBurnPipeline}, MaxRestarts: restarts(0)},

@@ -49,6 +49,8 @@ spec:
         prometheus.io/path: /metrics
     spec:
       serviceAccountName: runnel-broker
+      # Before pipeline pods, evicting none (priority.yaml).
+      priorityClassName: runnel-services
       securityContext:
         runAsNonRoot: true
         # The group of the projected coordinator token and CA bundle (mode

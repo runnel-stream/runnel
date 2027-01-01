@@ -65,6 +65,7 @@ func (r *runState) sessionEnded(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.live--
+	r.giveBackLocked()
 	if now.After(r.idleSince) {
 		r.idleSince = now
 	}

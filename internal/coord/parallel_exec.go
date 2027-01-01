@@ -286,7 +286,10 @@ func (ex *execution) flusher() {
 			seq  int
 		)
 		if pb != nil {
-			data, seq = pb.buf[:n:n], len(pb.parts)
+			// A copy, which the cache then keeps and nobody modifies. A PUT
+			// that read the buffer itself would pin its array while appends
+			// grow a second one.
+			data, seq = bytes.Clone(pb.buf[:n]), len(pb.parts)
 		}
 		ex.mu.Unlock()
 		if pb == nil {
@@ -319,10 +322,9 @@ func (ex *execution) flusher() {
 			return
 		}
 		s.srv.cfg.Metrics.partWritten(time.Since(began))
-		// A copy: data shares the part buffer's array, and what the cache
-		// keeps is never modified. Should the execution lose, its parts are
-		// forgotten when they are deleted (the deleter forgets each key).
-		s.srv.cfg.Cache.Add(batch.PartKey(s.node.par.key, ex.start, ex.e, pb.name, seq), bytes.Clone(data))
+		// Should the execution lose, its parts are forgotten when they are
+		// deleted (the deleter forgets each key).
+		s.srv.cfg.Cache.Add(batch.PartKey(s.node.par.key, ex.start, ex.e, pb.name, seq), data)
 		if !ex.parted {
 			ex.parted = true
 			s.run.mu.Lock()
@@ -332,14 +334,10 @@ func (ex *execution) flusher() {
 		ex.mu.Lock()
 		pb.parts = append(pb.parts, batch.Part{Len: uint64(n), CRC32C: wire.CRC32C(data)})
 		pb.durable += uint64(n)
-		switch rest := pb.buf[n:]; {
-		case len(rest) == 0:
+		// The rest moves to the front of the same array, for the next
+		// appends to fill it again.
+		if pb.buf = pb.buf[:copy(pb.buf, pb.buf[n:])]; len(pb.buf) == 0 {
 			pb.buf = nil
-		case len(rest) < cap(pb.buf)/4:
-			// Copied, so the written prefix is not kept reachable.
-			pb.buf = append([]byte(nil), rest...)
-		default:
-			pb.buf = rest
 		}
 		if len(pb.buf) > 0 {
 			pb.since = s.srv.cfg.Segment.Now()
@@ -380,6 +378,7 @@ func (ex *execution) unregister() {
 	if len(p.flushers[k]) == 0 {
 		delete(p.flushers, k)
 	}
+	p.settleLocked()
 }
 
 // retry runs f until it succeeds, with the server's backoff, while ctx

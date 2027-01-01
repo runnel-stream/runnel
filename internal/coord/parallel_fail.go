@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"runnel.stream/runnel/internal/batch"
+	"runnel.stream/runnel/internal/wire"
 )
 
 // Errors of ReplicaFailed, which the API maps to its status codes.
@@ -493,9 +494,12 @@ func (p *parallelNode) awaitFlushers(k execKey) bool {
 // answer is charged == false, so that the operator counts the failure
 // against the node. Such a report never writes a failure record.
 //
-// The run is loaded if this process owns it and has not loaded it. Errors
-// wrap ErrNotFound (a run the topology does not know, a node not in it, or
-// a node that is not parallel), ErrInvalid (slot outside the node's range,
+// The run is loaded if this process owns it and has not loaded it, and there
+// is room; the report gives the run no place among those that wait for room,
+// which only a HELLO does. Errors wrap ErrNoRoom (no room for the run now:
+// the report is to be repeated later, and nothing is wrong with the
+// coordinator), ErrNotFound (a run the topology does not know, a node not in
+// it, or a node that is not parallel), ErrInvalid (slot outside the node's range,
 // attempt below 1), ErrReplicaConnected (a session of that slot and attempt
 // is live: the operator reports only pods that are gone) or ErrUnavailable
 // (the topology cannot tell now, as the Kubernetes topology answers for a
@@ -507,10 +511,33 @@ func (s *Server) ReplicaFailed(ctx context.Context, namespace, runUID, node stri
 	}
 	r, err := s.run(ctx, namespace, runUID, time.Time{})
 	switch {
+	case errors.Is(err, ErrNoRoom):
+		return false, fmt.Errorf("run %s/%s: %w", namespace, runUID, err)
 	case errors.Is(err, errMoved) || errors.Is(err, errShutDown) || errors.Is(err, ErrUnavailable):
 		return false, fmt.Errorf("%v: %w", err, ErrUnavailable)
 	case err != nil:
 		return false, fmt.Errorf("run %s/%s: %v: %w", namespace, runUID, err, ErrNotFound)
+	}
+	if r.room.borrowed {
+		// The run may not stay: its memory is above the share of its
+		// namespace while another one waits. The last report evicts it, and
+		// its next HELLO asks for room like any other.
+		r.mu.Lock()
+		r.reports++
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			r.reports--
+			last, dropped := r.reports == 0, r.dropped
+			r.mu.Unlock()
+			if dropped && errors.Is(err, ErrUnavailable) {
+				// It met the eviction after an earlier report.
+				charged, err = false, fmt.Errorf("run %s/%s is leaving memory: %w", namespace, runUID, ErrNoRoom)
+			}
+			if last {
+				r.evict(errMsg(wire.KindNotOwner, "the run waits for room"))
+			}
+		}()
 	}
 	n := r.nodes[node]
 	if n == nil || n.par == nil {

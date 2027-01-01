@@ -43,6 +43,7 @@ resources:
   - namespace.yaml
   - registries-namespace.yaml
   - credentials-namespace.yaml
+  - priority.yaml
   - operator-rbac.yaml
   - pull-secret-reader.yaml
   - operator-pull-secrets.yaml

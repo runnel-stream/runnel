@@ -108,6 +108,7 @@ spec:
         volumeMounts:
         - mountPath: /data
           name: data
+      priorityClassName: runnel-services
       securityContext:
         fsGroup: 65532
         runAsGroup: 65532

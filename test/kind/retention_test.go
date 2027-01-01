@@ -54,6 +54,10 @@ const (
 	idleSweep = idleEvict / 10
 	// operatorBackoffMax is the overlay's --backoff-max of the operator.
 	operatorBackoffMax = 2 * time.Second
+	// finalReadBound is the operator's own (internal/operator): how long
+	// after a run's end its release waits for a last reading of its
+	// progress while no coordinator answers.
+	finalReadBound = 30 * time.Second
 )
 
 // withRetention is spec with retention afterEnd and trimConsumed.
@@ -471,8 +475,13 @@ func TestRetentionOnCluster(t *testing.T) {
 		waitSystemRollout(t, operatorApp)
 		r := waitFinished(t, unrep, 2*time.Minute)
 		requirePhase(t, v1.RunSucceeded, r)
-		// Long enough for the operator to try the release at least twice
-		// (its backoff is at most operatorBackoffMax) and to fail.
+		// With no coordinator to read the last progress from, the operator
+		// holds the release for finalReadBound after the run's end; then it
+		// records the due time and tries the release.
+		waitRun(t, unrep, finalReadBound+30*time.Second, "status.retention.deleteAfter", func(r *v1.Run) bool {
+			return r.Status.Retention != nil && r.Status.Retention.DeleteAfter != nil
+		})
+		// Long enough for that release, which follows at once, to fail.
 		time.Sleep(2*operatorBackoffMax + time.Second)
 		scaleSystem(t, operatorApp, 0)
 		waitSystemGone(t, operatorApp, 2*time.Minute)

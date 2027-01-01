@@ -1014,9 +1014,16 @@ func TestCharge409IsRetried(t *testing.T) {
 // TestCharge4xxDoesNotTripTheBreaker: a report the coordinator refuses
 // with a 4xx (coordapi.ErrRejected) answers that request only: the breaker
 // shared by every run is not tripped, and the slot is asked again at the
-// progress interval, not at the settle poll.
+// progress interval, not at the settle poll. So it is with coord.ErrNoRoom,
+// which says that one run waits for memory.
 func TestCharge4xxDoesNotTripTheBreaker(t *testing.T) {
-	rejected := fmt.Errorf("coordapi: POST: 400 Bad Request: malformed body: %w", coordapi.ErrRejected)
+	t.Run("rejected", func(t *testing.T) {
+		chargeRefused(t, fmt.Errorf("coordapi: POST: 400 Bad Request: malformed body: %w", coordapi.ErrRejected))
+	})
+	t.Run("no room", func(t *testing.T) { chargeRefused(t, fmt.Errorf("429: %w", coord.ErrNoRoom)) })
+}
+
+func chargeRefused(t *testing.T, rejected error) {
 	run, pods := countedExit(1)
 	ref := slotRef{"a", 0, 1}
 	d := supervise(run, observation{now: sNow, pods: pods, coord: coordParallel(false, 0),

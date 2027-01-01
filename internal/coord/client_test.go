@@ -94,6 +94,8 @@ func newTestEnv(t *testing.T, nodes []NodeSpec, tune ...func(*Config)) *testEnv 
 		Topology: staticTopology{RunTopology{Namespace: testNS, RunUID: testRun, Nodes: nodes}},
 		Segment:  fastSegments,
 		Sleep:    func(time.Duration) {},
+		// Room for everything, so that every test checks the account.
+		RunBudget: 1 << 50,
 	}
 	for _, f := range tune {
 		f(&e.cfg)
@@ -113,8 +115,11 @@ func (e *testEnv) start() {
 	e.t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), waitFor)
 		defer cancel()
+		checkAccount(e.t, srv)
 		require.NoError(e.t, srv.Shutdown(ctx))
 		require.NoError(e.t, <-served)
+		reserved, _ := srv.budget.read(time.Time{})
+		require.Zero(e.t, reserved, "reserved after the shutdown")
 	})
 }
 

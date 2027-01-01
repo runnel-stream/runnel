@@ -794,6 +794,53 @@ func TestOnRelease(t *testing.T) {
 	}
 }
 
+// slowPuts blocks every PUT until it is let go.
+type slowPuts struct {
+	*objstore.Mem
+	began chan []byte
+	let   chan struct{}
+}
+
+func (s *slowPuts) PutIfAbsent(ctx context.Context, key string, data []byte, crc uint32) error {
+	if s.began != nil {
+		s.began <- data
+		<-s.let
+	}
+	return s.Mem.PutIfAbsent(ctx, key, data, crc)
+}
+
+// A PUT holds a copy of its segment, never the append buffer's array: while it
+// runs, appends may move the buffer to another array, and the old one is free.
+func TestSlowPutDoesNotHoldTheBuffer(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(100)
+	s := &slowPuts{Mem: e.mem}
+	l, err := Open(ctx, s, testPrefix, testKey, ModeReplay, e.opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, l.Close()) })
+	require.NoError(t, l.StartEpoch(ctx, 1, 0))
+	require.NoError(t, l.acquire(ctx)) // the background flusher stays out
+	data := pattern(400)
+	require.NoError(t, l.Append(0, data[:250]))
+	s.began, s.let = make(chan []byte), make(chan struct{})
+	flushed := make(chan error, 1)
+	go func() { flushed <- l.flushHeld(ctx, true) }()
+	for i := range 3 {
+		put := <-s.began
+		l.mu.Lock()
+		require.NotSame(t, &l.buf[:1][0], &put[0])
+		require.LessOrEqual(t, cap(put), 128, "a segment, not the window")
+		l.mu.Unlock()
+		require.NoError(t, l.Append(uint64(250+50*i), data[250+50*i:300+50*i]))
+		s.let <- struct{}{}
+	}
+	require.NoError(t, <-flushed)
+	s.began = nil
+	require.NoError(t, l.flushHeld(ctx, true))
+	l.releaseToken()
+	require.Equal(t, data, e.content(t))
+}
+
 // After a flush that leaves bytes unflushed, they move to the front of the
 // buffer's array, which keeps its capacity: appends fill it again rather
 // than growing a second array.

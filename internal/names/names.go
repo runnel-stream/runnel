@@ -152,6 +152,14 @@ const (
 	DefaultServiceAccount = "default"
 	// CoordinatorName is the coordinator's name: its Service and Deployment.
 	CoordinatorName = Product + "-coordinator"
+	// SystemPriorityClass is the PriorityClass of Runnel's own pods but the
+	// worker coordinators (deploy/base/priority.yaml): scheduled before
+	// pipeline pods, evicting none.
+	SystemPriorityClass = Product + "-services"
+	// WorkerPriorityClass is the PriorityClass of the worker coordinators'
+	// DaemonSet: the same value, so that none of Runnel's pods evicts
+	// another, but it may evict pipeline pods.
+	WorkerPriorityClass = Product + "-worker-coordinator"
 	// WorkerCoordinatorName is the DaemonSet of the coordinators on the
 	// machines pipelines run on (runnel install --worker-node-selector).
 	// Its pods' names begin with CoordinatorPodPrefix.

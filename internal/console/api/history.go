@@ -42,9 +42,10 @@ import (
 const (
 	// DefaultQueryURL is the sidecar runnel-query's address.
 	DefaultQueryURL = "http://127.0.0.1:8091"
-	// historyTimeout bounds one call of the sidecar (its queries stop at
-	// 10 s).
-	historyTimeout = 15 * time.Second
+	// historyTimeout bounds one call of the sidecar: a query waits at most
+	// 5 s for its turn there and then runs at most 10 s (DefaultSlotWait
+	// and DefaultTimeout in query/server.go), and its answer is read.
+	historyTimeout = 20 * time.Second
 	// maxHistoryAnswer bounds the sidecar's answer read: its rows are at
 	// most 32 MiB encoded, with their columns and envelope.
 	maxHistoryAnswer = 33 << 20

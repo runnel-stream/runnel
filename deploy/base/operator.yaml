@@ -24,6 +24,8 @@ spec:
         prometheus.io/path: /metrics
     spec:
       serviceAccountName: runnel-operator
+      # Before pipeline pods, evicting none (priority.yaml).
+      priorityClassName: runnel-services
       securityContext:
         runAsNonRoot: true
         seccompProfile:

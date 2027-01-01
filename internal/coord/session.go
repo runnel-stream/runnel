@@ -38,6 +38,8 @@ type Server struct {
 	conns     map[net.Conn]struct{}
 	sessions  map[*session]struct{}
 	runs      map[runKey]*runState
+	// budget accounts for the memory the runs reserve (budget.go).
+	budget runBudget
 	// released holds when each run was last released (Release), for
 	// releasedFor: a HELLO authenticated before it is refused.
 	released map[runKey]time.Time
@@ -81,6 +83,7 @@ func New(c Config) *Server {
 		conns:     map[net.Conn]struct{}{},
 		sessions:  map[*session]struct{}{},
 		runs:      map[runKey]*runState{},
+		budget:    runBudget{total: c.RunBudget},
 		released:  map[runKey]time.Time{},
 		stopIdle:  make(chan struct{}),
 		absent:    map[runKey]time.Time{},
@@ -184,6 +187,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	runs := s.runs
 	s.runs = map[runKey]*runState{}
+	for _, r := range runs {
+		s.budget.close(r.room)
+	}
+	s.budget.forget(func(runKey) bool { return true })
 	s.mu.Unlock()
 
 	var (
@@ -291,6 +298,14 @@ func (s *Server) Reassign(ctx context.Context) (moved int) {
 	for _, r := range s.runs {
 		runs = append(runs, r)
 	}
+	// A run that waits here and moved waits at its owner from now on.
+	elsewhere := map[runKey]bool{}
+	for _, k := range s.budget.line() {
+		if _, self, ok := own.Owner(k.ns, k.uid); ok && !self {
+			elsewhere[k] = true
+		}
+	}
+	s.budget.forget(func(k runKey) bool { return elsewhere[k] })
 	s.mu.Unlock()
 	var evictions []<-chan struct{}
 	for _, r := range runs {
@@ -374,7 +389,9 @@ func (s *Server) lookupRun(ns, uid string) *runState {
 // authAt is when the authentication of the HELLO asking began (zero: not
 // asked by a HELLO): errReleased when the run was released since then.
 // A topology that says the run has ended is errEnded, and nothing is
-// loaded.
+// loaded; neither is a run the memory budget has no room for
+// (*noRoomError, an ErrNoRoom). Only a HELLO gives such a run a place among
+// the waiting ones.
 func (s *Server) run(ctx context.Context, ns, uid string, authAt time.Time) (*runState, error) {
 	k := runKey{ns, uid}
 	s.mu.Lock()
@@ -395,6 +412,7 @@ func (s *Server) run(ctx context.Context, ns, uid string, authAt time.Time) (*ru
 		return nil, fmt.Errorf("coord: topology for %s/%s describes %s/%s", ns, uid, t.Namespace, t.RunUID)
 	}
 	if t.Ended {
+		s.budget.forget(func(w runKey) bool { return w == k })
 		return nil, errEnded
 	}
 	r, err = newRun(s, t)
@@ -418,6 +436,16 @@ func (s *Server) run(ctx context.Context, ns, uid string, authAt time.Time) (*ru
 	}
 	if !s.ownsLocked(r.key) {
 		return nil, errMoved
+	}
+	need := s.cfg.reservation(t)
+	room, full := s.budget.admit(k, need, s.cfg.Segment.Now(), !authAt.IsZero())
+	if full != nil {
+		return nil, full
+	}
+	r.room = room
+	if total := s.budget.total; total > 0 && need > total {
+		s.cfg.Logf("run %s/%s (%s) reserves %s, more than the %s this coordinator has for runs: it is loaded alone, and may take the process to its memory limit; raise --memory-limit",
+			ns, uid, t.Run, mib(need), mib(total))
 	}
 	s.runs[r.key] = r
 	return r, nil
@@ -480,6 +508,11 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	if errors.Is(err, errEnded) {
 		s.answer(conn, errMsg(wire.KindAuth, "the run has ended"))
+		return
+	}
+	if full := (*noRoomError)(nil); errors.As(err, &full) {
+		// Not logged: every waiting shim asks again every few seconds.
+		s.answer(conn, errMsg(wire.KindNoRoom, "%v", full))
 		return
 	}
 	if errors.Is(err, ErrUnavailable) {

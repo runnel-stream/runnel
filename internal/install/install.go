@@ -135,8 +135,9 @@ type Options struct {
 	SystemNodeSelector []string
 	SystemTolerations  []string
 
-	// WorkerNodeSelector ("key=value"), when given, names the machines
-	// pipelines run on: a coordinator then runs on each of them (the
+	// WorkerNodeSelector ("key=value", or "key=a,b,c" for a label that is
+	// one of these), when given, names the machines pipelines run on, those
+	// that fulfil every term: a coordinator then runs on each of them (the
 	// DaemonSet names.WorkerCoordinatorName) and carries the runs, and the
 	// coordinator Deployment becomes the one base replica beside the
 	// operator, for the queue API while no such machine is there.
@@ -191,11 +192,20 @@ type Options struct {
 // replica's: the scheduler then keeps the whole of it on the machine, and
 // a coordinator that goes over is killed alone, never its machine.
 var (
-	defaultWorkerCoordinatorMemory = resource.MustParse("1Gi")
+	defaultWorkerCoordinatorMemory = resource.MustParse("2Gi")
 	baseCoordinatorMemory          = resource.MustParse("512Mi")
 )
 
 const baseCoordinatorCache = "64Mi"
+
+// baseCoordinatorQueueRequests is the base replica's --queue-requests. A
+// push holds about 3 x 8 MiB = 24 MiB (queueapi.Options.MaxInFlight), so the
+// default, 32, could hold 768 MiB. The Go collector holds the heap to 90% of
+// the 512 MiB, 460 MiB: less the cache (64 MiB) and what the process takes
+// when idle (about 35 MiB), 361 MiB are left, 15 pushes. 8 pushes hold
+// 192 MiB and leave about 169 MiB for the rest, above all the run history
+// any replica writes, whose two buffers hold up to 64 MiB each.
+const baseCoordinatorQueueRequests = 8
 
 // maxCoordinatorReplicas bounds --coordinator-replicas.
 const maxCoordinatorReplicas = 10
@@ -340,19 +350,71 @@ func (o *Options) coordinatorMemory() (req, lim *resource.Quantity, err error) {
 	return req, lim, nil
 }
 
+// workerSelector names the worker machines: those with every label of
+// labels and, for every requirement of oneOf, a label that is one of its
+// values.
+type workerSelector struct {
+	labels map[string]string
+	oneOf  []corev1.NodeSelectorRequirement
+}
+
+func (s workerSelector) empty() bool { return len(s.labels) == 0 && len(s.oneOf) == 0 }
+
+// parseWorkerSelector reads the terms of --worker-node-selector:
+// "key=value", as placement.ParseNodeSelector reads it, and "key=a,b,c", at
+// least two values, none empty and none twice. No key twice. An error names
+// the term.
+func parseWorkerSelector(terms []string) (workerSelector, error) {
+	var s workerSelector
+	var single []string
+	for _, term := range terms {
+		k, list, _ := strings.Cut(term, "=")
+		if !strings.Contains(list, ",") {
+			single = append(single, term)
+			continue
+		}
+		values := strings.Split(list, ",")
+		for i, v := range values {
+			if v == "" {
+				return workerSelector{}, fmt.Errorf("%q: an empty value in the list", term)
+			}
+			if _, err := placement.ParseNodeSelector([]string{k + "=" + v}); err != nil {
+				return workerSelector{}, fmt.Errorf("%q: %w", term, err)
+			}
+			if slices.Contains(values[:i], v) {
+				return workerSelector{}, fmt.Errorf("%q: value %s given twice", term, v)
+			}
+		}
+		if slices.ContainsFunc(s.oneOf, func(r corev1.NodeSelectorRequirement) bool { return r.Key == k }) {
+			return workerSelector{}, fmt.Errorf("%q: key %s given twice", term, k)
+		}
+		s.oneOf = append(s.oneOf, corev1.NodeSelectorRequirement{Key: k, Operator: corev1.NodeSelectorOpIn, Values: values})
+	}
+	var err error
+	if s.labels, err = placement.ParseNodeSelector(single); err != nil {
+		return workerSelector{}, err
+	}
+	for _, r := range s.oneOf {
+		if _, dup := s.labels[r.Key]; dup {
+			return workerSelector{}, fmt.Errorf("%q: key %s given twice", r.Key+"="+strings.Join(r.Values, ","), r.Key)
+		}
+	}
+	return s, nil
+}
+
 // workerPlacement is the parsed WorkerNodeSelector and WorkerTolerations;
 // workers is whether worker coordinators are asked for.
-func (o *Options) workerPlacement() (sel map[string]string, tols []corev1.Toleration, workers bool, err error) {
-	if sel, err = placement.ParseNodeSelector(o.WorkerNodeSelector); err != nil {
-		return nil, nil, false, fmt.Errorf("--worker-node-selector %w", err)
+func (o *Options) workerPlacement() (sel workerSelector, tols []corev1.Toleration, workers bool, err error) {
+	if sel, err = parseWorkerSelector(o.WorkerNodeSelector); err != nil {
+		return workerSelector{}, nil, false, fmt.Errorf("--worker-node-selector %w", err)
 	}
 	if tols, err = placement.ParseTolerations(o.WorkerTolerations); err != nil {
-		return nil, nil, false, fmt.Errorf("--worker-toleration %w", err)
+		return workerSelector{}, nil, false, fmt.Errorf("--worker-toleration %w", err)
 	}
-	if len(tols) > 0 && len(sel) == 0 {
-		return nil, nil, false, errors.New("--worker-toleration needs --worker-node-selector: without it a coordinator would run on every machine the toleration admits")
+	if len(tols) > 0 && sel.empty() {
+		return workerSelector{}, nil, false, errors.New("--worker-toleration needs --worker-node-selector: without it a coordinator would run on every machine the toleration admits")
 	}
-	return sel, tols, len(sel) > 0, nil
+	return sel, tols, !sel.empty(), nil
 }
 
 // warnIgnored prints a line for each option that worker coordinators make
@@ -647,9 +709,10 @@ func persistMinIO(dev []*unstructured.Unstructured) ([]*unstructured.Unstructure
 
 // workerCoordinators is the DaemonSet of the coordinators on the machines
 // sel names, made of the coordinator Deployment dep (its images rewritten,
-// not yet placed): the same pod, with the role label, sel and tols, and a
-// memory request equal to its limit (lim, or the default).
-func workerCoordinators(dep *unstructured.Unstructured, sel map[string]string, tols []corev1.Toleration, lim *resource.Quantity, version string) (*unstructured.Unstructured, error) {
+// not yet placed): the same pod, with the role label, the priority class
+// that may evict, sel and tols, and a memory request equal to its limit
+// (lim, or the default).
+func workerCoordinators(dep *unstructured.Unstructured, sel workerSelector, tols []corev1.Toleration, lim *resource.Quantity, version string) (*unstructured.Unstructured, error) {
 	tmpl, ok, err := unstructured.NestedMap(dep.Object, "spec", "template")
 	if err != nil || !ok {
 		return nil, fmt.Errorf("the coordinator Deployment has no pod template: %v", err)
@@ -671,11 +734,13 @@ func workerCoordinators(dep *unstructured.Unstructured, sel map[string]string, t
 				"app.kubernetes.io/name":   names.CoordinatorName,
 				names.LabelCoordinatorRole: names.CoordinatorRoleWorker,
 			}},
-			// A new pod joins before the old one leaves and hands its runs
-			// over, as the Deployment's roll-out does.
+			// The old pod of a machine stops before its new one starts, one
+			// machine after another: with a request equal to the limit a
+			// full machine has no room for both. The old one hands its runs
+			// over when it stops.
 			"updateStrategy": map[string]any{
 				"type":          "RollingUpdate",
-				"rollingUpdate": map[string]any{"maxSurge": int64(1), "maxUnavailable": int64(0)},
+				"rollingUpdate": map[string]any{"maxSurge": int64(0), "maxUnavailable": int64(1)},
 			},
 			"template": runtime.DeepCopyJSON(tmpl),
 		},
@@ -683,9 +748,27 @@ func workerCoordinators(dep *unstructured.Unstructured, sel map[string]string, t
 	if err := unstructured.SetNestedField(ds.Object, names.CoordinatorRoleWorker, "spec", "template", "metadata", "labels", names.LabelCoordinatorRole); err != nil {
 		return nil, err
 	}
-	setAnnotation(ds, versionAnnotation, version)
-	if err := place(ds, sel, tols); err != nil {
+	// Unlike the Deployment's pods it may evict: it can run on its machine
+	// only, which pipeline pods may have filled before it was created.
+	if err := unstructured.SetNestedField(ds.Object, names.WorkerPriorityClass, "spec", "template", "spec", "priorityClassName"); err != nil {
 		return nil, err
+	}
+	setAnnotation(ds, versionAnnotation, version)
+	if err := place(ds, sel.labels, tols); err != nil {
+		return nil, err
+	}
+	// A node selector names one value per label; several need an affinity.
+	// The DaemonSet wants a machine that fulfils both.
+	if len(sel.oneOf) > 0 {
+		req, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: sel.oneOf}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := unstructured.SetNestedMap(ds.Object, req, "spec", "template", "spec", "affinity", "nodeAffinity", "requiredDuringSchedulingIgnoredDuringExecution"); err != nil {
+			return nil, err
+		}
 	}
 	if lim == nil {
 		lim = &defaultWorkerCoordinatorMemory
@@ -696,8 +779,8 @@ func workerCoordinators(dep *unstructured.Unstructured, sel map[string]string, t
 // baseCoordinator makes the coordinator Deployment dep the base replica
 // beside worker coordinators: one pod that announces itself as base
 // (--base: it owns a run only while no worker is a member), replaced
-// rather than surged, with a small cache and a memory request equal to
-// its limit.
+// rather than surged, with a small cache, fewer queue requests at once and
+// a memory request equal to its limit.
 func baseCoordinator(dep *unstructured.Unstructured) error {
 	if err := unstructured.SetNestedField(dep.Object, int64(1), "spec", "replicas"); err != nil {
 		return err
@@ -709,7 +792,8 @@ func baseCoordinator(dep *unstructured.Unstructured) error {
 		return err
 	}
 	// A later argument of the same name wins.
-	if err := appendArgs(dep, "--segment-cache-bytes=", []string{"--segment-cache-bytes=" + baseCoordinatorCache, "--base"}); err != nil {
+	if err := appendArgs(dep, "--segment-cache-bytes=", []string{"--segment-cache-bytes=" + baseCoordinatorCache,
+		fmt.Sprintf("--queue-requests=%d", baseCoordinatorQueueRequests), "--base"}); err != nil {
 		return err
 	}
 	return setContainerMemory(dep, "coordinator", &baseCoordinatorMemory, &baseCoordinatorMemory)
@@ -1138,7 +1222,7 @@ func waitWorkers(ctx context.Context, kube kubernetes.Interface, timeout time.Du
 			state = fmt.Sprintf("%d of %d available, %d updated", ds.Status.NumberAvailable, ds.Status.DesiredNumberScheduled, ds.Status.UpdatedNumberScheduled)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("DaemonSet %s/%s is not available after %v: %s; see `kubectl -n %s get pods,events` (on an upgrade a machine needs room for a second coordinator beside the old one)",
+			return fmt.Errorf("DaemonSet %s/%s is not available after %v: %s; see `kubectl -n %s get pods,events` (each of these machines needs room for its coordinator's memory and CPU requests; an upgrade takes them one after another)",
 				ns, names.WorkerCoordinatorName, timeout, state, ns)
 		}
 		select {

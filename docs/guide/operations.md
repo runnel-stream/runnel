@@ -24,7 +24,7 @@ Contents:
 - [Queues](#queues): [who does what](#who-does-what-for-queues), [the flags](#the-flags-of-queues), [reading the queue metrics](#reading-the-queue-metrics), [when the coordinator or the operator is away](#when-the-coordinator-or-the-operator-is-away), [sizing queues](#sizing-queues)
 - [Schedules](#schedules): [who does what](#who-does-what-for-schedules), [the rights](#the-rights-of-schedules), [upgrading](#upgrading-to-schedules)
 - [Alerts (Notifiers)](#alerts-notifiers): [who does what](#who-does-what-for-notifiers), [the rights](#the-rights-of-notifiers), [egress](#egress-of-notifiers), [the test-only flag](#the-test-only-flag-of-notifiers), [upgrading](#upgrading-to-notifiers)
-- [Sizing](#sizing), with [coordinator memory](#coordinator-memory) and [coordinators on the worker machines](#coordinators-on-the-worker-machines)
+- [Sizing](#sizing), with [coordinator memory](#coordinator-memory), [the memory budget](#the-memory-budget) and [coordinators on the worker machines](#coordinators-on-the-worker-machines)
 - [Upgrades](#upgrades), with [runs that ended before this version are kept](#runs-that-ended-before-this-version-are-kept), [rolling the coordinators back past this version](#rolling-the-coordinators-back-past-this-version) (past trimming), [the `next/` objects](#the-next-objects) and [rolling back past the `next/` objects](#rolling-back-past-the-next-objects)
 - [Pulling node images from a mirror](#pulling-node-images-from-a-mirror)
 - [Running on preemptible nodes](#running-on-preemptible-nodes)
@@ -140,6 +140,9 @@ No pipeline labels.
 | `runnel_coordinator_runs` | gauge | | runs held in memory |
 | `runnel_coordinator_sessions` | gauge | | live shim sessions |
 | `runnel_coordinator_buffered_bytes` | gauge | | bytes received from producers and not yet durable |
+| `runnel_coordinator_run_memory_budget_bytes` | gauge | | memory the runs held at once may reserve ("The memory budget"); 0 without `--memory-limit` |
+| `runnel_coordinator_run_memory_reserved_bytes` | gauge | | memory the runs held in memory reserve; above the budget only while one run larger than all of it is held, alone |
+| `runnel_coordinator_runs_waiting` | gauge | | runs not loaded because the budget has no room for them. Above 0 for long: the coordinators are too few or too small. Each of their HELLOs counts as `retry` in `runnel_coordinator_hellos_total` |
 | `runnel_coordinator_members` | gauge | | coordinator replicas in this replica's view of the membership |
 | `runnel_coordinator_hellos_total` | counter | `outcome` | HELLOs answered: `accepted`, `redirected`, `retry` (an error the shim retries, such as a store that did not answer in time) or `refused` (for good: a bad token, a protocol error, a malformed control message, a superseded attempt, `lost`: data the node needs is gone from the object store, or its input would start below the stream's trim point). A connection that never sent a whole first frame, such as the kubelet's TCP probe, counts nothing |
 | `runnel_coordinator_redirects_total` | counter | | HELLOs answered REDIRECT to the replica that owns the run |
@@ -960,7 +963,7 @@ All are coordinator flags; `deploy/base` sets each one explicitly except
 | `--retention-default` | `168h` | how long after it was filed a run is kept when its Run is terminal, its spec sets `retention.afterEnd` and it records no `deleteAfter` (every other unreported run is kept); positive |
 | `--idle-evict` | `10m` | how long a run with no live session stays in memory; `0` never evicts. The sweeps skip runs held in their own memory |
 | `--segment-cache-bytes` | `256Mi` | the byte budget of the process's one cache of segments and of parallel nodes' parts and release records; `0` keeps nothing, and concurrent reads of one object still share one fetch |
-| `--memory-limit` | `0`: none | the memory the process may use, as a quantity; the Go collector is held to 90 % of it unless `GOMEMLIMIT` is set. `deploy/base` passes the container's limit |
+| `--memory-limit` | `0`: none | the memory the process may use, as a quantity; the Go collector is held to 90 % of it unless `GOMEMLIMIT` is set, and the runs held at once to "The memory budget". `deploy/base` passes the container's limit |
 
 ## Ended Runs and the history finalizer
 
@@ -1041,7 +1044,9 @@ the coordinator's API; neither holds a queue's state in memory as truth.
 | `--queue-concurrency` | operator | `4` | how many Queues are dispatched at once; at least 1 |
 
 The three coordinator flags need `--kube` (without it the coordinator
-serves no queue). `deploy/base` sets none of the five.
+serves no queue). `deploy/base` sets none of the five; `runnel install
+--worker-node-selector` sets `--queue-requests=8` on the base coordinator, and
+only there ("Sizing queues" below says why).
 
 **When to change them.** Lower `--queue-poll` when the delay from push to
 run matters and the queues are few; each poll of a queue with a free slot
@@ -1123,7 +1128,13 @@ operator is down). A repeated report of an ending counts twice in
   holds its slot, and holds about three copies of it, so pushes can take
   about `--queue-requests` × 3 × 8 MiB: some 768 MiB with the defaults, on
   top of the figure in "Coordinator memory". Lower `--queue-requests` on a
-  coordinator without that headroom.
+  coordinator without that headroom. `runnel install` sets it to 8 on the
+  base coordinator beside worker coordinators, which has 512Mi: the collector
+  holds its heap to 90 % of that, 460 MiB; the segment cache takes 64 MiB of
+  it and the idle process about 35 MiB, and 8 pushes take 192 MiB, which
+  leaves about 169 MiB for the run history it writes and everything else.
+  This counts pushes only. A listing holds a slot too, and one of 1000 items
+  (`limit=1000`) with params near the 64 KiB limit holds far more than a push.
 - **Recovery cost.** A recovery reads every attempt in flight, 100 a page
   (at most 1000 pages per pass), and runs on the first pass after a
   restart, after a failed lease or create, and every ten poll intervals
@@ -1581,8 +1592,8 @@ What a coordinator holds live (read from the code; the sum is not
 measured directly):
 
     live ≈ cache budget
-         + streams being written × (producer window × 1.25 + one segment)
-         + lagging readers × one segment (two while one is fetched ahead)
+         + streams being written × (producer window × 1.25 + two segments)
+         + readers × (two segments + 16.5 MiB)
          + span writer (up to 2 × 64 MiB)
          + spans requests at once × 64 MiB
          + spans reads at once × (3 × 16 MiB + 8 MiB)
@@ -1591,12 +1602,14 @@ measured directly):
   whole objects (segments, and the parts and release records of parallel
   nodes that this coordinator writes), least recently used first out;
 - **per stream being written**: the bytes not yet durable, up to the
-  producer window of 16 MiB (× 1.25 for the buffer's spare capacity), and
-  the stream's newest segment (8 MiB by default), which the stream keeps
-  outside the budget: 28 MiB with the defaults;
-- **per lagging reader** (a consumer, or a parallel node's lease, reading
-  what the cache does not hold): the segment it reads, kept outside the
-  budget, and the next one while it is fetched ahead for it: 8 to 16 MiB;
+  producer window of 16 MiB (× 1.25 for the buffer's spare capacity), the
+  copy of the segment being written to the store, and the stream's newest
+  segment (8 MiB by default), which the stream keeps outside the budget:
+  36 MiB with the defaults;
+- **per reader** (a consumer, or a parallel node's lease): the segment it
+  reads and the next one while it is fetched ahead for it, kept outside the
+  budget, and up to 66 chunks of 256 KiB on their way to a shim that is slow
+  to take them: 32.5 MiB at most, and little for a reader that keeps up;
 - plus, while the store stalls, the per-lease windows of parallel nodes
   (above);
 - **span writer**: the spans the coordinator holds before they are
@@ -1631,7 +1644,7 @@ soft**: the collector works harder near it, but live memory above it still
 gets the container killed. Measured
 (`TestCoordinatorMemoryWithCache`, 3 runs, `docs/measurements/2026-plan-6.md`):
 32 streams of 64 MiB, half of them read by lagging readers, for which the
-formula gives about 1.3 to 1.4 GiB live, peaked at 3530 to 3851 MiB
+formula gives at most about 1.9 GiB live, peaked at 3530 to 3851 MiB
 resident without a limit and at 2087 to 2214 MiB with
 `--memory-limit=2Gi`. That second figure is above a 2 GiB container
 limit: this load would be killed in a container with the shipped limit.
@@ -1650,7 +1663,7 @@ machine):
   (3530 to 3851 MiB without a limit).
 - The formula's live figure is an estimate: a collector trace of an earlier
   run of the same load showed between 0.8 and 2.1 GiB live, where the
-  formula gives 1.3 to 1.4 GiB.
+  formula gives at most 1.9 GiB.
 - Nothing smaller than these 32 streams was measured on the local harness.
   On the kind test cluster a busy coordinator held 306 to 570 MiB resident
   in the 2 GiB soak (2 trimmed streams through a parallel node with up to 4
@@ -1688,9 +1701,113 @@ to), watch `process_resident_memory_bytes` against the limit (the alert
 above) on your own load, and raise the container's limit (the flag
 follows it) or run more coordinator replicas before resident memory nears
 the limit. With coordinators on the worker machines there is no number of
-replicas to set: raise `--coordinator-memory-limit` (1Gi there by default).
+replicas to set: raise `--coordinator-memory-limit` (2Gi there by default).
 A rework of the write path that would cut the memory per stream is left to
 the scale plan.
+
+### The memory budget
+
+With `--memory-limit` the coordinator keeps an account of its runs' memory,
+so that more load makes runs wait instead of getting it killed. What the
+runs held at once may reserve is
+
+    80 % of --memory-limit
+      - --segment-cache-bytes
+      - 64 MiB (the history queue)
+      - 64 MiB (the span buffer)
+
+A run reserves when it is loaded and gives back when it leaves memory (it
+ended, moved to another coordinator, or was idle for `--idle-evict`). It
+reserves the most it can hold by the code's own sizes:
+
+- **36 MiB for every output port**: the producer window of 16 MiB, a quarter
+  more, and two segments of 8 MiB (the newest, and the one being written);
+- **32.5 MiB for every input**: two segments and the chunks queued for the
+  shim;
+- **for a parallel node one working replica**, whatever its `maxReplicas`:
+  20 MiB for every port, one segment and one input, 60.5 MiB with one port.
+  Every further replica reserves the same when it is handed a batch and gives
+  it back when the batch ends.
+
+Most runs hold much less than they reserve.
+
+**Sizing.** What fits at once on one coordinator. The last column is a run of
+10 nodes in a tree, with 9 edges and 9 written streams, which reserves
+616.5 MiB:
+
+| Memory limit | Segment cache | For runs | Streams, no reader | Streams with one reader each | Trees of 10 nodes |
+|---|---|---|---|---|---|
+| 2Gi (the default layout, and a worker coordinator) | 256Mi | 1254 MiB | 34 | 18 | 2 |
+| 1Gi | 256Mi | 435 MiB | 12 | 6 | only alone |
+| 512Mi (the base coordinator) | 64Mi | 217 MiB | 6 | 3 | only alone |
+
+So with `--coordinator-memory-limit` L, about (0.8 × L - 384 MiB) / 68.5 MiB
+streams with a reader fit on each coordinator. A run of ten nodes in a tree
+needs 616.5 MiB: two fit in 2Gi, and a coordinator with less than 1280Mi runs
+such a run only alone. Ports are counted whether they are written
+yet or not, from the run's start to its end. What the runs leave free is for
+the further replicas of parallel nodes: 300 MiB let 4 more replicas with one
+port work at once. The coordinator logs its own figure when it starts.
+
+**A run that does not fit waits.** Its pods run, but their programs are not
+started: the shim asks again every few seconds, for as long as it takes, and
+writes `waiting for room on the coordinator` to the pod's log. The run and
+its nodes show the same message, usually within 10 seconds. Waiting fails
+nothing and does not count toward `maxRestarts`. A run that moves to a
+coordinator without room waits there in the same way, in the middle of its
+work. The remedy is a higher `--coordinator-memory-limit` or more
+coordinators.
+
+- **Namespaces share the coordinator fairly.** The share of each is the budget
+  divided by the number of namespaces that hold a run there or wait for one.
+  A run that keeps its namespace within its share is loaded as soon as what
+  others hold above theirs has ended, whatever they go on starting: while it
+  waits, no other namespace gets anything above its share. While no such run
+  waits, a namespace may use all that is free.
+- **Nothing else is ordered.** Within a namespace too, whatever fits is loaded,
+  so a large run may wait behind smaller ones without bound. A run above its
+  namespace's share says so in its message. A run that has not asked for 30
+  seconds is forgotten until it asks again.
+- **A loaded run is never put out to make room.** What a run that never ends
+  holds above its namespace's share is never taken back, and the free room
+  that is kept for another namespace's share stays free while that one waits.
+  Limit the runs or pods of a namespace (a Queue's `maxConcurrent`, a
+  ResourceQuota) where that matters.
+- **A parallel node works with the replicas there is room for**, and always
+  with at least one. The others stay connected and wait for a batch, as they
+  do when there is no input; nothing fails and nothing is restarted. A further
+  replica is a request like a run: above the namespace's share it waits while
+  another namespace waits for a run within its own. The coordinator logs the
+  first time a node is held back
+  (`no room for more than 3 working replicas now`). The run shows no message
+  for it, and the idle replicas keep their machines: raise the memory limit,
+  or lower `maxReplicas` to what fits.
+- **A run larger than the whole budget holds a coordinator alone.** It is
+  loaded only when the coordinator holds no other run, and no run is loaded
+  beside it until it ends. Until then it keeps no room from anyone, so on a
+  coordinator that is never empty it waits for ever. Its message gives both
+  figures and says that it `runs only when the coordinator is otherwise
+  empty`: raise `--coordinator-memory-limit`. Each of its parallel nodes
+  works with one replica. It may take the coordinator to its limit, as any run
+  could before the budget; the coordinator logs the run and both figures.
+- **The list of waiting runs is bounded**: 100 per namespace and 2000 in all. A
+  run beyond that waits too and gets a place when one is free, but until then
+  it shows no message, is not counted in `runnel_coordinator_runs_waiting`, and
+  no room is kept for it.
+- **A waiting run keeps its machines.** If the pool is at its maximum and
+  the pods of waiting runs fill it, a loaded run that needs a machine for a
+  new pod does not get one, and the waiting runs wait for that run. Stop a
+  waiting run to free its machines. A Queue's `maxConcurrent` keeps the
+  number of runs started at once below that.
+
+**What the budget does not cover:** the requests of the queue API (pushes alone
+can take more than the other 20 %, see "Memory of pushes": lower
+`--queue-requests` on a small coordinator that takes many large ones), the read
+API and the trace requests and reads of the formula above, frames arriving from
+shims up to their bound of 16 MiB each, what checkpoints and parallel nodes
+remember of their records, and the merges of run logs. The container's memory
+limit remains the backstop: the budget makes overload rare, the limit keeps it
+to this one coordinator, whose runs then move or resume.
 
 ### Coordinators on the worker machines
 
@@ -1701,6 +1818,8 @@ pipelines run on instead. Use it on a cluster with a separate pool for
 pipelines: their load then cannot take down the machines that run the
 operator and the console. The DaemonSet `runnel-coordinator-worker` keeps
 one coordinator on each of them, and the Runs are spread over these.
+With several worker pools, list the values of the label they differ in:
+`--worker-node-selector pool=a,b,c`.
 `--worker-toleration K=V:EFFECT` lets them onto tainted machines. Their
 number follows the machines, so the autoscaler of the pool decides it.
 
@@ -1708,7 +1827,9 @@ One base coordinator stays beside the operator, as the Deployment
 `runnel-coordinator`. Without it a pool scaled to zero would leave nobody to
 take queue pushes, sweep old data or show the rows of ended Runs. It owns a
 Run only while no worker coordinator is a member. It is small (512Mi, with a
-64 MiB segment cache), so a pool that stays at zero while many Runs wait for
+64 MiB segment cache and at most 8 requests of the queue API at once, which one
+namespace alone can fill; more are answered `503` and sent again by `runnel
+queue push`), so a pool that stays at zero while many Runs wait for
 machines is the one case where it may be short of memory.
 
 While worker coordinators are there, the system machines carry no rows, so
@@ -1717,11 +1838,27 @@ coordinator. Measured on a real cluster on 2027-01-01 with six Runs at once:
 the system machine, an e2-small with 2 GB, stayed up, and its base
 coordinator used about 35 Mi.
 
-Each worker coordinator's memory request equals its limit: 1Gi, or
+Each worker coordinator's memory request equals its limit: 2Gi, or
 `--coordinator-memory-limit`. The machine keeps all of it for the
 coordinator, and one that goes over is killed alone while the machine and
 its other pods stay up. Size it by "Coordinator memory" above. That memory is
 not there for pipeline pods, so count it when you choose the machine type.
+
+The worker coordinators go before pipeline pods: they have the PriorityClass
+`runnel-worker-coordinator`, and pipeline pods have none. When a machine has
+no room left, the scheduler evicts pipeline pods there to make room for its
+coordinator. That happens at the first install with the flag, and on a new
+machine when the pipeline pods that waited for it were placed first. An
+evicted pipeline pod is started again, and the eviction is not counted against
+`maxRestarts`. Other pods of yours with a lower priority on those machines can
+be evicted too.
+
+Runnel's other pods, the base coordinator among them, have the class
+`runnel-services`. It has the same priority, and pods of equal priority do not
+evict each other, so a worker coordinator cannot evict the operator, the
+console or the broker. Pods of `runnel-services` go before waiting pipeline
+pods but evict none: without room they stay `Pending`. So scaling the
+coordinator Deployment up on a full machine costs no pipeline pod its attempt.
 
 A machine that joins or leaves moves Runs, about one in N with N worker
 coordinators. Each moved Run pauses for 10 to 17 seconds; no node restarts
@@ -1731,15 +1868,24 @@ pool that grows and shrinks all day this happens often. The DaemonSet does
 not keep a machine alive: the autoscaler still removes one that runs no
 pipeline pod, and the Runs its coordinator owned move.
 
-An upgrade starts the new coordinator on a machine before the old one
-leaves, so for that time the machine needs room for both. On a full machine
-the new pod stays `Pending` and the old one goes on working until a pipeline
-pod ends; `runnel install` then reports that the DaemonSet is not available.
-Run it again later, or with a longer `--wait`.
+An upgrade replaces the coordinators one machine after another. On each, the
+old one stops and then the new one starts, so a full machine needs no room
+for a second one. The Runs of the coordinator that stops move to another and
+pause for 10 to 17 seconds, and a Run may move more than once during an
+upgrade. With a single worker machine they move to the base coordinator until
+the new one is there. `runnel install` waits up to `--wait` (5 minutes) for
+all of them: give it more for a pool of many machines.
 
 The first install with the flags starts the worker coordinators, waits for
 them, and only then shrinks the Deployment to the base one. An install
 without the flags goes the other way round and removes the DaemonSet last.
+Where the worker machines are the system machines too, that needs room for the
+Deployment's replicas, one more, and the worker coordinator at the same time.
+Without it the new pods stay `Pending`, and the install ends with a timeout
+before it removes the DaemonSet; running it again does the same. Remove the
+DaemonSet yourself then and install again:
+`kubectl -n runnel-system delete daemonset runnel-coordinator-worker`. The
+base coordinator carries the Runs meanwhile.
 `runnel status` shows the result in one line:
 
 ```text
@@ -2418,10 +2564,12 @@ Each with what an operator sees and what to do.
 - **A Run deleted while running keeps its data** (see "A run's
   retention"), with its history. Do: delete it from the bucket by hand if
   it must go; retention policies come later.
-- **Memory is bounded by sizing, not enforced.** A coordinator with more
-  streams than the formula allows works hard near its limit and can be
-  killed (`OOMKilled`, or exit 137); its runs move to another replica. Do:
-  size by "Coordinator memory".
+- **The memory budget covers the runs' streams and readers, not everything.**
+  Trace reads, queue pushes and arriving frames come on top, a run larger than the
+  budget is loaded alone, and without `--memory-limit` there is no budget. A
+  coordinator can then still be killed (`OOMKilled`, or exit 137); its runs
+  move to another replica. Do: size by "Coordinator memory" and "The memory
+  budget".
 - **A stream that does not build for any reason but a contradicted trim
   marker is a retryable error**, never a failure: a listing taken while
   another coordinator writes may show such a state and the next one not.

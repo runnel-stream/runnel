@@ -108,6 +108,11 @@ type parallelNode struct {
 	// refreshes counts the refreshes that read the store and retained the
 	// entries the state kept after the last one; for tests.
 	refreshes, retained int
+	// extra is how many working replicas beyond the first the node has
+	// reserved memory for (budget.go); noRoom: a replica waits for memory,
+	// so loop looks again after roomRetry; noRoomLogged: that was logged.
+	extra                int
+	noRoom, noRoomLogged bool
 	// flushers are the running flushers by the execution whose parts they
 	// write; clean waits for them before deleting that execution's parts.
 	flushers map[execKey]map[*execution]struct{}
@@ -764,6 +769,7 @@ func (p *parallelNode) freeLocked(l *lease) {
 	if l.c.lease == l {
 		l.c.lease = nil
 	}
+	p.settleLocked()
 }
 
 // statusLocked is the node's status. The caller holds runState.mu.

@@ -150,6 +150,10 @@ type Config struct {
 	// ProducerWindow is how many bytes a producer may be ahead of Durable();
 	// default 16 << 20.
 	ProducerWindow uint64
+	// RunBudget is the memory the runs held at once may reserve, in bytes
+	// (RunBudget computes it from a memory limit); a run that does not fit
+	// waits (budget.go). 0: no budget.
+	RunBudget int64
 	// MaxPendingConns caps connections that have not authenticated yet;
 	// default 256. Connections beyond it are closed at once.
 	MaxPendingConns int

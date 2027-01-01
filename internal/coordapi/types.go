@@ -19,9 +19,15 @@ import (
 // node and name (coord.NodeStatus.Metrics): counters summed over each
 // node's attempts and replicas, gauges their last value. Absent from a
 // coordinator that predates them.
+//
+// Waiting is set only when the coordinator does not hold the run because
+// its memory budget has no room for it (coord.Server.RunWaiting): found is
+// then false. It travels in the body of the 404, which a caller that
+// predates it does not read.
 type RunStatus struct {
 	Nodes       map[string]coord.NodeStatus   `json:"nodes"`
 	NodeMetrics map[string]map[string]float64 `json:"nodeMetrics,omitempty"`
+	Waiting     string                        `json:"waitingForRoom,omitempty"`
 }
 
 // runStatusOf is the RunStatus of nodes as Backend.RunStatus returns them.
@@ -44,6 +50,9 @@ type Backend interface {
 	// RunStatus returns every node of a run held in memory; false when the
 	// run is not held.
 	RunStatus(namespace, runUID string) (map[string]coord.NodeStatus, bool)
+	// RunWaiting says why a run that is not held waits to be loaded; ""
+	// when it does not wait.
+	RunWaiting(namespace, runUID string) string
 	// Release drops the run from memory and then, when e is not nil,
 	// records that the run has ended and when its data is due (see
 	// coord.Server.Release). Idempotent. It returns ctx's error if ctx

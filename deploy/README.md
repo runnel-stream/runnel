@@ -268,6 +268,29 @@ more (see "Scale the coordinator"). On a single small node, such as one
 e2-small, `--coordinator-replicas 1 --coordinator-memory-request 256Mi
 --coordinator-memory-limit 1Gi` leaves room for Runnel's other pods. Like the replicas, give them on every install.
 
+Runnel's own pods have a PriorityClass of value 1000000, so the scheduler
+places them before waiting pods of a lower priority, such as pipeline pods.
+`deploy/base` ships two classes and every install applies both:
+
+- `runnel-services`: the operator, the coordinator Deployment, the console,
+  the broker, each environment's applier and the development MinIO. They
+  evict no other pod (`preemptionPolicy: Never`). One that finds no room stays
+  `Pending` until there is some, for example a coordinator replica added on a
+  machine full of pipeline pods.
+- `runnel-worker-coordinator`: the coordinators of `--worker-node-selector`
+  (below). Each belongs on one machine, so the scheduler evicts pods of a
+  lower priority there when it finds no room.
+
+Pods of equal priority never evict each other, so Runnel's pods do not, and
+the system machines need room for all of them. The first upgrade from a
+version without the classes is the exception: until the old pods, which have
+no priority, are replaced, a worker coordinator on the same machine can evict
+them. A PriorityClass is cluster-scoped, so whoever runs `runnel install`
+needs the right to create and patch `priorityclasses` (`scheduling.k8s.io`),
+as for the other cluster-scoped objects. An installation that is removed
+leaves them behind unless you delete them:
+`kubectl delete priorityclass runnel-services runnel-worker-coordinator`.
+
 `--worker-node-selector K=V` (repeatable) names the machines pipelines run
 on. Every row of a Run passes through its coordinator, so with this flag a
 coordinator runs on each of those machines, as the DaemonSet
@@ -283,11 +306,16 @@ runnel install --context my-cluster --gcs-bucket BUCKET \
   --worker-node-selector pool=spot --worker-toleration spot=true:NoSchedule
 ```
 
+A label that differs between your worker pools takes a list: with
+`--worker-node-selector pool=a,b,c` a coordinator runs on every machine whose
+label `pool` is `a`, `b` or `c`. Given more than once, the flag names the
+machines that fulfil all of them, each with a key of its own.
+
 The Deployment `runnel-coordinator` then becomes one small base coordinator
 beside the operator (512Mi). It keeps the queue API and the sweeps working
 while there is no worker machine, and it owns a Run only while no worker
 coordinator is there. Each worker coordinator's memory request equals its
-limit, 1Gi or what `--coordinator-memory-limit` gives.
+limit, 2Gi or what `--coordinator-memory-limit` gives.
 `--coordinator-replicas` and `--coordinator-memory-request` are ignored with
 a warning. Give the two flags on every `runnel install`: one without them
 removes the DaemonSet and puts the Deployment's replicas back. What this
@@ -1086,7 +1114,10 @@ to leave (deleting its Lease, at most 3 seconds; handing its runs over, at
 most 10; shutting down, at most 10). No PodDisruptionBudget is shipped; add
 one if your cluster drains nodes and runs two or more replicas. With one
 replica, a budget with `minAvailable: 1` (or `maxUnavailable: 0`) blocks
-every drain of its node; leave it out.
+every drain of its node; leave it out. The DaemonSet of the worker
+coordinators updates with `maxSurge: 0` and `maxUnavailable: 1`: on one
+machine after another the old pod leaves and then its successor starts, so a
+full machine needs no room for a second one.
 
 A replica that cannot reach the API server keeps its last view of the
 membership and keeps serving its sessions; see the spec, section 7,
@@ -1236,7 +1267,9 @@ Push it to your registry like the other images.
 The coordinator flags need `--kube`, which the base sets. The base sets
 none of these five. Pushes can hold about `--queue-requests` × 3 × 8 MiB
 of a coordinator's memory (768 MiB with the defaults), on top of what its
-runs need.
+runs need. With `--worker-node-selector`, `runnel install` sets
+`--queue-requests=8` (192 MiB of pushes) on the base coordinator, which has
+512Mi; the operations guide, "Sizing queues", has the arithmetic.
 
 ### Upgrading to queues
 

@@ -196,6 +196,9 @@ func (p *parallelNode) deadline() time.Time {
 	if len(p.waiting) > 0 && len(p.seen) > 0 {
 		earliest(p.seen[0].at.Add(r.srv.cfg.BatchAge))
 	}
+	if p.noRoom || (p.extra > 0 && p.undrainedLocked() > 0) {
+		earliest(now.Add(roomRetry))
+	}
 	earliest(p.retryAt)
 	earliest(p.refreshDueLocked())
 	return d
@@ -230,16 +233,20 @@ func (p *parallelNode) storeFailed() {
 // waiting sessions in order: the oldest cut batch that has no commit and no
 // lease, or else a new cut. No new batch is handed out while an output
 // port is further ahead of a downstream consumer than that edge's lag
-// limit, nor ever once the node is exhausted: its waiting sessions wait as
+// limit, nor while the memory budget has no room for one more working
+// replica, nor ever once the node is exhausted: its waiting sessions wait as
 // when there is nothing to lease.
 func (p *parallelNode) assign() {
 	r := p.r
 	now := r.srv.cfg.Segment.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.dropped || p.broken != nil || p.done {
+	p.noRoom = false
+	if r.dropped {
 		return
 	}
+	// On a broken or finished node too: it keeps its memory reserved until
+	// its leases are gone.
 	for l := range p.leases {
 		if l.sess == nil && !now.Before(l.ended.Add(r.srv.cfg.BatchLeaseGrace)) {
 			l.trace.leaseLapsed(now, l.c.Start)
@@ -247,7 +254,8 @@ func (p *parallelNode) assign() {
 			p.n.mx.leaseLapsed()
 		}
 	}
-	if p.exhausted != nil {
+	p.settleLocked()
+	if p.broken != nil || p.done || p.exhausted != nil {
 		return
 	}
 	released := p.input.Released()
@@ -295,6 +303,10 @@ func (p *parallelNode) assign() {
 			p.cutEnd = got.End
 			p.pruneSightingsLocked()
 			continue // the waiting list may have changed meanwhile
+		}
+		if !p.reserveReplicaLocked(now) {
+			p.noRoom = true
+			return
 		}
 		p.unwaitLocked(s)
 		l := &lease{c: c, e: batch.Execution{Slot: s.id.Slot, Attempt: s.id.Attempt, Seq: s.rep.readySeq}, sess: s, since: now}

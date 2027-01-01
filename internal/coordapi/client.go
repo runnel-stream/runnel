@@ -42,7 +42,7 @@ var ErrRejected = errors.New("coordapi: request rejected")
 // Client speaks the API of a coordinator.
 type Client interface {
 	// RunStatus returns the coordinator's view of a run; found is false when
-	// it holds none.
+	// it holds none, and st.Waiting then says so if the run waits for room.
 	RunStatus(ctx context.Context, namespace, runUID string) (st RunStatus, found bool, err error)
 	// Evict tells the coordinator the run is over: it drops the run from
 	// memory and, when e is not nil, records when the run's data is due
@@ -194,6 +194,12 @@ func (c *client) RunStatus(ctx context.Context, namespace, runUID string) (st Ru
 	case err != nil:
 		return st, false, err
 	case code == http.StatusNotFound:
+		// The plain text of a run that does not wait, and of a coordinator
+		// that predates Waiting, is no JSON object: nothing is known then.
+		var w RunStatus
+		if json.Unmarshal(body, &w) == nil {
+			st.Waiting = w.Waiting
+		}
 		return st, false, nil
 	case code != http.StatusOK:
 		return st, false, statusErr(http.MethodGet, code, body)
@@ -386,7 +392,8 @@ func (c *client) redirectTarget(code int, loc string) (string, error) {
 // statusErr describes an unexpected response; a 503 wraps
 // coord.ErrUnavailable, a 409 coord.ErrReplicaConnected (the server's
 // answer to a replica failure reported while its session is live), any
-// other 4xx ErrRejected.
+// other 4xx ErrRejected, and of these a 429 coord.ErrNoRoom too (the run is
+// not loaded for want of memory).
 func statusErr(method string, code int, body []byte) error {
 	msg := strings.TrimSpace(string(body))
 	if len(msg) > 200 {
@@ -397,6 +404,8 @@ func statusErr(method string, code int, body []byte) error {
 		return fmt.Errorf("coordapi: %s: %d %s: %s: %w", method, code, http.StatusText(code), msg, coord.ErrUnavailable)
 	case http.StatusConflict:
 		return fmt.Errorf("coordapi: %s: %d %s: %s: %w", method, code, http.StatusText(code), msg, coord.ErrReplicaConnected)
+	case http.StatusTooManyRequests:
+		return fmt.Errorf("coordapi: %s: %d %s: %s: %w: %w", method, code, http.StatusText(code), msg, coord.ErrNoRoom, ErrRejected)
 	}
 	if code >= 400 && code < 500 {
 		return fmt.Errorf("coordapi: %s: %d %s: %s: %w", method, code, http.StatusText(code), msg, ErrRejected)

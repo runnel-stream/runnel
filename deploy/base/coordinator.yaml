@@ -32,6 +32,8 @@ spec:
         prometheus.io/path: /metrics
     spec:
       serviceAccountName: runnel-coordinator
+      # Before pipeline pods, evicting none (priority.yaml).
+      priorityClassName: runnel-services
       # On SIGTERM: delete the Lease (at most 3 s), evict every run (at most
       # 10 s), shut down (at most 10 s), push the last telemetry (at most
       # 5 s): 28 s of the 30.

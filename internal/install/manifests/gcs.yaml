@@ -106,6 +106,7 @@ spec:
         - mountPath: /var/run/secrets/runnel-tls
           name: tls
           readOnly: true
+      priorityClassName: runnel-services
       securityContext:
         runAsNonRoot: true
         seccompProfile:

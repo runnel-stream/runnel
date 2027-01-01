@@ -169,6 +169,23 @@ func collectorLimit(limit int64, getenv func(string) string) int64 {
 	return limit / 100 * collectorLimitPercent
 }
 
+// runBudget is the memory c's limit leaves for runs, logged with what it is
+// enough for; 0 without a limit.
+func runBudget(c config, logf func(string, ...any)) int64 {
+	b := coord.RunBudget(int64(c.memoryLimit), int64(c.cacheBytes))
+	if b == 0 {
+		return 0
+	}
+	cc := coord.Config{Segment: c.segment}
+	per := cc.StreamBytes() + cc.ReaderBytes()
+	logf("memory for runs: %d MiB, enough for %d output streams with one reader each at once; a run that does not fit waits", b>>20, b/per)
+	if b < per {
+		logf("--memory-limit %s leaves no room for two runs at once beside a segment cache of %s: runs are loaded one at a time; raise it, or lower --segment-cache-bytes",
+			c.memoryLimit.String(), c.cacheBytes.String())
+	}
+	return b
+}
+
 // quantity is a flag of bytes written as a Kubernetes quantity (256Mi,
 // 1G, 0), not negative.
 type quantity int64
@@ -346,7 +363,7 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (co
 	fs.Var(&c.cacheBytes, "segment-cache-bytes",
 		"bytes of segments and parallel nodes' parts kept in memory, shared by every run of the process, as a quantity (256Mi); 0 keeps none")
 	fs.Var(&c.memoryLimit, "memory-limit",
-		"the memory the process may use (the container's limit), as a quantity; the Go collector is held to 90% of it, unless GOMEMLIMIT is set; 0 for none")
+		"the memory the process may use (the container's limit), as a quantity; the Go collector is held to 90% of it, unless GOMEMLIMIT is set, and the runs held at once to what 80% of it leaves beside the segment cache, the history queue and the span buffer: a run that does not fit waits; 0 for none")
 	fs.Uint64Var(&c.lagLimit, "lag-limit", 0, "default lag limit of an edge in bytes; 0 for the default")
 	fs.Float64Var(&c.kubeQPS, "kube-api-qps", kube.DefaultQPS, "client-side limit of Kubernetes API requests per second")
 	fs.IntVar(&c.kubeBurst, "kube-api-burst", kube.DefaultBurst, "burst allowed above --kube-api-qps")
@@ -594,6 +611,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	// Zero on the paths that never served.
 	var servingStopped time.Time
 	defer func() { shutdownTelemetry(tel, servingStopped, logf) }()
+	budget := runBudget(c, logf)
 	metrics, err := coord.NewMetrics(tel.MeterProvider, c.metricsRunLabel)
 	if err != nil {
 		logf("%v", err)
@@ -690,6 +708,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		Cache:           cache,
 		DefaultLagLimit: c.lagLimit,
 		IdleEvict:       c.idleEvict,
+		RunBudget:       budget,
 		BatchAge:        c.batchAge,
 		BatchLeaseGrace: c.batchLeaseGrace,
 		BatchRefresh:    batchRefresh(c.batchRefresh),

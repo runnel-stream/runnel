@@ -27,8 +27,17 @@ const (
 	DefaultMaxBytes = 32 << 20
 	// maxBody is the longest request body.
 	maxBody = 64 << 10
-	// maxQueries run at once; past that, 503.
+	// maxQueries run at once; past that, a query waits for a slot.
 	maxQueries = 4
+	// maxWaiting queries wait for a slot at once; past that, 503 at once,
+	// so a flood holds at most this many bodies (maxBody each).
+	maxWaiting = 32
+	// DefaultSlotWait is how long a query waits for a slot before its 503:
+	// long enough for a page's queries to take turns on a slow machine.
+	// The console's timeout of a call (historyTimeout in
+	// internal/console/api) must be longer than this and DefaultTimeout
+	// together.
+	DefaultSlotWait = 5 * time.Second
 	// maxArgs is the most parameters a query is given.
 	maxArgs = 1000
 )
@@ -256,8 +265,10 @@ func orderedMap(m *duckdb.OrderedMap) map[string]any {
 //	              strings, numbers (whole ones as BIGINT), booleans, null;
 //	              at most DefaultMaxRows rows of DefaultMaxBytes encoded;
 //	              400 {"error"} for a statement refused or failed, 504 for one
-//	              past the timeout (interrupted), 503 before the first full sync
-//	              or while maxQueries run
+//	              past the timeout (interrupted; the time waiting for a slot
+//	              does not count), 503 before the first full sync, when
+//	              maxQueries ran for all of SlotWait, or at once when
+//	              maxWaiting wait already
 //	GET  /healthz {"synced","failingKeys","skippedKeys"}: 200 once the first
 //	              full sync is done (failed keys are retried meanwhile), else 503
 type Server struct {
@@ -269,15 +280,20 @@ type Server struct {
 	Failing func() (failing, skipped int)
 	// Timeout of a query (DefaultTimeout when 0).
 	Timeout time.Duration
+	// SlotWait is how long a query waits while maxQueries run
+	// (DefaultSlotWait when 0).
+	SlotWait time.Duration
 	// MaxBytes of an answer's encoded rows (DefaultMaxBytes when 0).
 	MaxBytes int
 
-	slots chan struct{}
+	slots   chan struct{} // one held by each running query
+	waiting chan struct{} // one held by each query waiting for a slot
 }
 
 // Handler returns the server's routes.
 func (s *Server) Handler() http.Handler {
 	s.slots = make(chan struct{}, maxQueries)
+	s.waiting = make(chan struct{}, maxWaiting)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		h := struct {
@@ -310,6 +326,37 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+// takeSlot takes a slot for a query, waiting at most SlotWait for one, first
+// come first served. False when none was free in time, when maxWaiting wait
+// already, or when ctx ended; else the caller frees it.
+func (s *Server) takeSlot(ctx context.Context) bool {
+	select {
+	case s.slots <- struct{}{}:
+		return true
+	default:
+	}
+	select {
+	case s.waiting <- struct{}{}:
+		defer func() { <-s.waiting }()
+	default:
+		return false
+	}
+	wait := s.SlotWait
+	if wait == 0 {
+		wait = DefaultSlotWait
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case s.slots <- struct{}{}:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (s *Server) serveQuery(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -335,14 +382,15 @@ func (s *Server) serveQuery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	default:
+	if !s.takeSlot(r.Context()) {
+		if r.Context().Err() != nil {
+			return // the client is gone
+		}
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusServiceUnavailable, "too many queries at once")
 		return
 	}
+	defer func() { <-s.slots }()
 	timeout := s.Timeout
 	if timeout == 0 {
 		timeout = DefaultTimeout

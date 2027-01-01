@@ -45,6 +45,7 @@ type fakeBackend struct {
 	evictErr error          // returned by Release instead of evicting
 	ended    []*coord.Ended // the body of each release, nil without one
 	failures []replicaFailure
+	waiting  map[string]string // why a run keyed like runs waits
 }
 
 // replicaFailure is one ReplicaFailed call.
@@ -64,6 +65,8 @@ func (b *fakeBackend) ReplicaFailed(_ context.Context, ns, uid, node string, slo
 		return false, fmt.Errorf("run %s/%s: %w", ns, uid, coord.ErrNotFound)
 	}
 	switch {
+	case node == "full":
+		return false, fmt.Errorf("run %s/%s: %w", ns, uid, coord.ErrNoRoom)
 	case node == "busy":
 		return false, fmt.Errorf("slot %d: %w", slot, coord.ErrReplicaConnected)
 	case node != "par":
@@ -86,6 +89,12 @@ func (b *fakeBackend) RunStatus(ns, uid string) (map[string]coord.NodeStatus, bo
 	defer b.mu.Unlock()
 	nodes, ok := b.runs[ns+"/"+uid]
 	return nodes, ok
+}
+
+func (b *fakeBackend) RunWaiting(ns, uid string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.waiting[ns+"/"+uid]
 }
 
 func (b *fakeBackend) Release(_ context.Context, ns, uid string, e *coord.Ended) error {
@@ -160,6 +169,25 @@ func TestGetUnknownRun(t *testing.T) {
 	srv, _ := newServer(t, staticAuthz(testToken))
 	resp, _ := do(t, http.MethodGet, srv.URL+"/v1/namespaces/ns/runs/other", testToken)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+// TestWaitingRun: a run that waits for room is not held, for a caller that
+// knows Waiting and for one that reads the status code alone.
+func TestWaitingRun(t *testing.T) {
+	srv, b := newServer(t, staticAuthz(testToken))
+	b.waiting = map[string]string{"ns/w": "waiting for room"}
+	resp, _ := do(t, http.MethodGet, srv.URL+"/v1/namespaces/ns/runs/w", testToken)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+
+	c := NewClient(srv.URL, func() (string, error) { return testToken, nil }, nil)
+	st, found, err := c.RunStatus(context.Background(), "ns", "w")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Equal(t, RunStatus{Waiting: "waiting for room"}, st)
+	st, found, err = c.RunStatus(context.Background(), "ns", "other")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Equal(t, RunStatus{}, st)
 }
 
 func TestDeleteRun(t *testing.T) {
@@ -672,6 +700,11 @@ func TestClientReplicaFailed(t *testing.T) {
 	_, err = c.ReplicaFailed(ctx, "ns", "r1", "busy", 0, 1, 1, "", false)
 	require.ErrorContains(t, err, "409")
 	require.ErrorIs(t, err, coord.ErrReplicaConnected)
+	require.NotErrorIs(t, err, coord.ErrUnavailable)
+	_, err = c.ReplicaFailed(ctx, "ns", "r1", "full", 0, 1, 1, "", false)
+	require.ErrorContains(t, err, "429")
+	require.ErrorIs(t, err, coord.ErrNoRoom)
+	require.ErrorIs(t, err, ErrRejected, "not a sign of a sick coordinator")
 	require.NotErrorIs(t, err, coord.ErrUnavailable)
 	_, err = c.ReplicaFailed(ctx, "ns", "r1", "par", 0, 0, 1, "", false)
 	require.ErrorContains(t, err, "400")

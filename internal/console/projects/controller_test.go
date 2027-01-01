@@ -934,6 +934,7 @@ func TestEnrolmentLabelAfterBindings(t *testing.T) {
 func TestApplierPlacement(t *testing.T) {
 	r := &Reconciler{ApplierImage: testImage, SystemNamespace: testSystem}
 	spec := r.applierDeployment("p", "e", "ns").Spec.Template.Spec
+	require.Equal(t, names.SystemPriorityClass, *spec.PriorityClassName)
 	require.Nil(t, spec.NodeSelector)
 	require.Nil(t, spec.Tolerations)
 

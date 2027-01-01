@@ -202,6 +202,7 @@ func (s *Server) markReleased(k runKey) {
 		}
 	}
 	s.released[k] = now
+	s.budget.forget(func(w runKey) bool { return w == k })
 }
 
 // staleLocked reports whether a HELLO for k whose authentication began at

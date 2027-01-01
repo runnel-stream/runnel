@@ -47,7 +47,8 @@ type Owner func(namespace, runUID string) (apiAddr string, self, ok bool)
 
 // NewHandler serves the API over b:
 //
-//	GET    /v1/namespaces/{ns}/runs/{uid} → 200 RunStatus | 404 when not held
+//	GET    /v1/namespaces/{ns}/runs/{uid} → 200 RunStatus | 404 when not held,
+//	       with a RunStatus of Waiting alone when it waits for room
 //	DELETE /v1/namespaces/{ns}/runs/{uid} [coord.Ended] → 204 | 400 a
 //	       body (at most 16 KiB) that does not decode or is refused | 503
 //	       when the run is not gone and its ended object not written within
@@ -169,13 +170,19 @@ func Authenticated(authz func(ctx context.Context, token string) error, h http.H
 
 // serveRunStatus answers a GET of a run's status, the body of both the
 // status route and the progress route: 307 or 503 as redirected does, 404
-// when b does not hold the run, else 200 with its RunStatus as JSON.
+// when b does not hold the run (with a body when it waits for room), else 200 with its RunStatus as JSON.
 func serveRunStatus(w http.ResponseWriter, r *http.Request, b Backend, owner Owner) {
 	if redirected(w, r, owner) {
 		return
 	}
 	nodes, ok := b.RunStatus(r.PathValue("ns"), r.PathValue("uid"))
 	if !ok {
+		if why := b.RunWaiting(r.PathValue("ns"), r.PathValue("uid")); why != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(RunStatus{Waiting: why})
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -229,6 +236,10 @@ func failureCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, coord.ErrReplicaConnected):
 		return http.StatusConflict
+	case errors.Is(err, coord.ErrNoRoom):
+		// Not 503, which says that the coordinator is unwell. An operator
+		// of an earlier release takes it as any 4xx: refused, for this run.
+		return http.StatusTooManyRequests
 	default:
 		return http.StatusServiceUnavailable
 	}

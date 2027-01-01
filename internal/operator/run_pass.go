@@ -197,9 +197,11 @@ func supervisePass(ctx context.Context, w passWorld, run *v1alpha1.Run, now func
 	}
 	if !asked && progressDue(run, d, w, obs.now, lim.progressInterval) {
 		read(w.progressStatus)
-		if obs.coord.err == nil && (coordFinishes(run.Status, obs.coord) || activeParallel(run.Status)) {
-			// The reading may complete, scale or fail a parallel node:
-			// decide with it.
+		if obs.coord.err == nil && (coordFinishes(run.Status, obs.coord) || activeParallel(run.Status) ||
+			obs.coord.status.Waiting != roomMessage(run.Status)) {
+			// The reading may complete, scale or fail a parallel node, or
+			// say that the run waits for room or does so no more: decide
+			// with it.
 			d = supervise(run, obs, lim)
 		}
 	}
@@ -372,10 +374,11 @@ func reportCharges(ctx context.Context, w passWorld, reqs []chargeRequest, lim l
 			defer mu.Unlock()
 			answers[c.ref] = chargeAnswer{charged: charged, err: err}
 			// A 409 or a 4xx answers this report only (a live session, a
-			// refused request), not a sick coordinator: the breaker shared
+			// refused request, no room for this run), not a sick coordinator: the breaker shared
 			// by every run is left alone, and the slot asks again later
 			// (recordSlotEnding).
-			if err != nil && !errors.Is(err, coord.ErrReplicaConnected) && !errors.Is(err, coordapi.ErrRejected) {
+			if err != nil && !errors.Is(err, coord.ErrReplicaConnected) &&
+				!errors.Is(err, coordapi.ErrRejected) && !errors.Is(err, coord.ErrNoRoom) {
 				tripped = true
 			}
 		}(c)

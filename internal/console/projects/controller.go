@@ -648,6 +648,7 @@ func (r *Reconciler) applierDeployment(project, env, ns string) *appsv1ac.Deploy
 			WithCapabilities(corev1ac.Capabilities().WithDrop("ALL")))
 	podSpec := corev1ac.PodSpec().
 		WithServiceAccountName(names.ApplierName).
+		WithPriorityClassName(names.SystemPriorityClass).
 		WithAutomountServiceAccountToken(true).
 		WithSecurityContext(corev1ac.PodSecurityContext().
 			WithRunAsNonRoot(true).

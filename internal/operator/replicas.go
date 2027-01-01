@@ -390,8 +390,8 @@ func recordSlotEnding(d *decision, ns *v1alpha1.NodeStatus, s *v1alpha1.SlotStat
 			// The coordinator still sees a session of a pod that ended long
 			// ago (or whose end time is unknown): it is taken to have held
 			// no batch, and the failure is the node's.
-		case ok && errors.Is(ans.err, coordapi.ErrRejected):
-			// Refused (a 4xx): the breaker was not tripped, so the slot
+		case ok && (errors.Is(ans.err, coordapi.ErrRejected) || errors.Is(ans.err, coord.ErrNoRoom)):
+			// Refused (a 4xx, or no room for the run there now): the breaker was not tripped, so the slot
 			// itself waits a progress interval before asking again.
 			s.Message = fmt.Sprintf("attempt %d failed: %s; waiting to report it to the coordinator", attempt, msg)
 			d.requeueIn(max(settlePoll, rules.progressInterval, obs.blocked.Sub(now)))

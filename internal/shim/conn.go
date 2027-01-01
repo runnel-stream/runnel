@@ -225,7 +225,7 @@ func coordFailure(m *wire.ErrorMsg) *exitErr {
 		return &exitErr{code: ExitBadControl, err: err}
 	case wire.KindSuperseded:
 		return &exitErr{code: ExitSuperseded, err: err}
-	default: // not_owner, store and anything else: retry
+	default: // not_owner, store, no_room and anything else: retry
 		return nil
 	}
 }

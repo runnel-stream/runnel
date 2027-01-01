@@ -71,14 +71,15 @@ const (
 	MaxReadSpans      = 5000
 )
 
+// SpanBufferBytes bounds the bytes a SpanWriter holds, buffered and waiting
+// for another try; past it, incoming spans are dropped.
+const SpanBufferBytes = 64 << 20
+
 // SpanValueCut stands for a list or map nested deeper than
 // MaxSpanValueDepth.
 const SpanValueCut = "…"
 
 const (
-	// spanBufferBytes bounds the bytes a SpanWriter holds, buffered and
-	// waiting for another try; past it, incoming spans are dropped.
-	spanBufferBytes = 64 << 20
 	// spanWriteTries is how many flushes try to write a chunk before its
 	// spans are dropped.
 	spanWriteTries = 3
@@ -370,7 +371,7 @@ func (sw *SpanWriter) Put(spans []Span) {
 	sw.mu.Lock()
 	for _, l := range lines {
 		c := sw.counts[l.run]
-		if sw.closed || (!l.leading && c != nil && c.n >= MaxRunSpans) || sw.bytes+len(l.data) > spanBufferBytes {
+		if sw.closed || (!l.leading && c != nil && c.n >= MaxRunSpans) || sw.bytes+len(l.data) > SpanBufferBytes {
 			dropped++
 			continue
 		}

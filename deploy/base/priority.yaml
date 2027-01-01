@@ -1,0 +1,44 @@
+# The priorities of Runnel's own pods. Pipeline pods have none (0), so the
+# scheduler places a waiting pod of these classes before a waiting pipeline
+# pod. The two classes have one value on purpose: the scheduler only evicts
+# pods whose priority is lower than that of the pod it places, never equal,
+# so no pod of Runnel's can take the place of another.
+#
+# runnel-services: the operator, the coordinator Deployment, the console, the
+# broker, each environment's applier and the development MinIO. They evict
+# nothing (preemptionPolicy: Never): one without room stays Pending until
+# there is some. An evicted pipeline pod loses its attempt, and another
+# coordinator replica is not worth that.
+#
+# runnel-worker-coordinator: the DaemonSet of `runnel install
+# --worker-node-selector` alone, which may evict. Its pod belongs on one
+# machine and cannot go elsewhere, and it is created only once that machine
+# takes pods, when the pipeline pods that waited for the machine may already
+# fill it. Going first in the queue does not help against those.
+#
+# Far below the system classes (2000000000 and up), so a machine's own
+# daemons still go first. Neither the value nor the preemptionPolicy of a
+# PriorityClass can be changed once it exists: another one needs another name.
+# (Builds between 0.3.11 and the next release had one class that evicts,
+# runnel-system; nothing uses it now.)
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: runnel-services
+  labels:
+    app.kubernetes.io/part-of: runnel
+value: 1000000
+preemptionPolicy: Never
+globalDefault: false
+description: Runnel's own pods, scheduled before pods of lower priority; they evict none.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: runnel-worker-coordinator
+  labels:
+    app.kubernetes.io/part-of: runnel
+value: 1000000
+preemptionPolicy: PreemptLowerPriority
+globalDefault: false
+description: Runnel's coordinators on the worker machines, which may evict pods of lower priority, never Runnel's own.

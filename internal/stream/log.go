@@ -44,7 +44,8 @@ var (
 )
 
 const (
-	defaultSegmentBytes = 8 << 20
+	// DefaultSegmentBytes is the default of Options.SegmentBytes.
+	DefaultSegmentBytes = 8 << 20
 	defaultSegmentAge   = time.Second
 	initialBackoff      = 100 * time.Millisecond
 	maxBackoff          = 5 * time.Second
@@ -108,7 +109,7 @@ type Options struct {
 
 func (o Options) withDefaults() Options {
 	if o.SegmentBytes <= 0 {
-		o.SegmentBytes = defaultSegmentBytes
+		o.SegmentBytes = DefaultSegmentBytes
 	}
 	if o.SegmentAge <= 0 {
 		o.SegmentAge = defaultSegmentAge
@@ -1214,9 +1215,7 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 		l.mu.Unlock()
 		return nil
 	}
-	// Appends only write past len(l.buf), so snap stays intact unlocked.
-	snap, start, epoch := l.buf[:n], l.durable, l.epoch
-	base := l.buf[:0] // the buffer's array, from its front
+	start, epoch := l.durable, l.epoch
 	l.flushing, l.snapEnd = true, start+uint64(n)
 	if n < len(l.buf) {
 		// The leftover already holds bytes as old as firstAt.
@@ -1230,7 +1229,12 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 	}()
 
 	for off := 0; off < n; {
-		data := snap[off:min(off+l.opts.SegmentBytes, n)]
+		// A copy, which the cache and the readers then keep and nobody
+		// modifies. A PUT that read the buffer itself would pin its array
+		// while appends grow a second one, up to the window's size each.
+		l.mu.Lock()
+		data := bytes.Clone(l.buf[:min(l.opts.SegmentBytes, n-off)])
+		l.mu.Unlock()
 		segStart := start + uint64(off)
 		key := SegmentKey(l.prefix, l.key, epoch, segStart)
 		crc := wire.CRC32C(data)
@@ -1242,16 +1246,15 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 			f(time.Since(began))
 		}
 		m := uint64(len(data))
-		// data shares the append buffer's array; the copy is never
-		// modified, as the cache requires.
-		cached := bytes.Clone(data)
 		l.mu.Lock()
 		l.segs = append(l.segs, Segment{Epoch: epoch, Start: segStart, Len: m, ValidLen: m, Key: key})
-		l.newest = &heldSegment{key: key, start: segStart, data: cached}
-		l.cache.Add(key, cached)
+		l.newest = &heldSegment{key: key, start: segStart, data: data}
+		l.cache.Add(key, data)
 		l.crcs[key] = crc
 		l.durable += m
-		l.buf = l.buf[m:]
+		// The rest moves to the front of the same array, for the next
+		// appends to fill it again.
+		l.buf = l.buf[:copy(l.buf, l.buf[m:])]
 		switch {
 		case len(l.buf) == 0:
 			l.buf, l.firstAt = nil, time.Time{}
@@ -1265,16 +1268,6 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 		l.mu.Unlock()
 		off += len(data)
 	}
-	// Every PUT of snap has finished (nothing else reads the flushed
-	// bytes: the cache got copies), so the unflushed tail moves to the
-	// front of the same array, if appends meanwhile did not move the
-	// buffer to another: the next appends fill it again instead of
-	// growing a second array of the window's size beside it.
-	l.mu.Lock()
-	if b := l.buf; len(b) > 0 && cap(base) > 0 && &b[:cap(b)][cap(b)-1] == &base[:cap(base)][cap(base)-1] {
-		l.buf = base[:copy(base[:len(b)], b)]
-	}
-	l.mu.Unlock()
 	return nil
 }
 

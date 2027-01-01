@@ -241,6 +241,8 @@ spec:
         app.kubernetes.io/part-of: runnel
     spec:
       serviceAccountName: runnel-console
+      # Before pipeline pods, evicting none (priority.yaml).
+      priorityClassName: runnel-services
       securityContext:
         runAsNonRoot: true
         # The group of the token file: the image's nonroot user.
