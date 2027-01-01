@@ -13,7 +13,7 @@
 - `brew install runnel-stream/tap/runnel` installs the `runnel` command-line tool (macOS and Linux, Intel and ARM).
 - `runnel up` needs only Docker: it creates a small local cluster on the machine, installs Runnel into it, and on a new cluster starts a first Run and opens the console on it. `runnel demo` starts a Run there, deletes one of its pods halfway and checks that no row was lost or doubled. `runnel down` stops the cluster and keeps the data.
 - `runnel recipe apply first-pipeline --local --project demo --env dev --create --install-rills --run` then applies a ready-made pipeline that needs no credential, starts a Run and waits for its end. `runnel recipe list` prints the other recipes; `--set NODE.FIELD=VALUE` puts the user's own hosts and names in.
-- `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible.
+- `runnel install` installs Runnel on a Kubernetes cluster of the user's own, on any cloud or on their own servers. Storage is GCS or S3-compatible. By default the coordinators, which carry the rows, run beside the operator and the console. With `--worker-node-selector K=V` one runs on every machine that runs pipelines, and rows stay on those machines; use it when pipelines have a separate pool, so that their load cannot take down the operator and the console.
 
 ## Agent-first
 - Every installation serves an MCP endpoint with 45 tools: read short guides on diagnosing runs, create projects and environments, write pipelines, scan a registry and install rills, start and stop runs, wait for them, read logs, samples, traces and output records, and query run history with read-only SQL.

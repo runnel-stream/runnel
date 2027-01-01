@@ -9,8 +9,8 @@ package api
 //
 // One reading costs one paged list of the Nodes, one list of the Runs'
 // pods (by label) per environment, one get of the PriceList and, for idle
-// Nodes only, one query of the history per idleNodesPerQuery of them. It
-// serves every request for nodeCountsTTL.
+// Nodes only, one query of the history per idleNodesPerQuery of them; and
+// one or two gets for the coordinators. It serves every request for nodeCountsTTL.
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -82,8 +83,39 @@ type nodeReport struct {
 	byClass map[string]*nodeCounts
 	// other is how many Nodes no class matches.
 	other int
+	// coordinators is nil without worker coordinators.
+	coordinators *coordinatorCounts
 	// message says what could not be read, "" when all was.
 	message string
+}
+
+// coordinatorCounts are the coordinators of an installation with worker
+// coordinators (runnel install --worker-node-selector).
+type coordinatorCounts struct {
+	// Workers is how many worker coordinators are ready, and Machines how
+	// many machines are to run one.
+	Workers  int32 `json:"workers"`
+	Machines int32 `json:"machines"`
+	// Base is how many base coordinators, beside the operator, are ready.
+	Base int32 `json:"base"`
+}
+
+// readCoordinators counts the coordinators; nil when the installation has
+// no worker coordinators.
+func (a *api) readCoordinators(ctx context.Context) (*coordinatorCounts, error) {
+	var ds appsv1.DaemonSet
+	err := a.Reader.Get(ctx, client.ObjectKey{Namespace: names.SystemNamespace, Name: names.WorkerCoordinatorName}, &ds)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var base appsv1.Deployment
+	if err := a.Reader.Get(ctx, client.ObjectKey{Namespace: names.SystemNamespace, Name: names.CoordinatorName}, &base); err != nil {
+		return nil, err
+	}
+	return &coordinatorCounts{Workers: ds.Status.NumberReady, Machines: ds.Status.DesiredNumberScheduled, Base: base.Status.ReadyReplicas}, nil
 }
 
 // nodeCounter makes the reports, one at a time, and keeps the last.
@@ -141,6 +173,12 @@ func (a *api) readNodes(ctx context.Context, now time.Time, classes []v1alpha1.N
 	podsErr := a.markPods(ctx, nodes)
 	if podsErr != nil {
 		r.message = fmt.Sprintf("busyNodes and idleSince are unknown: the pods of the runs cannot be read: %v", podsErr)
+	}
+	if r.coordinators, err = a.readCoordinators(ctx); err != nil {
+		if r.message != "" {
+			r.message += "; "
+		}
+		r.message += fmt.Sprintf("the coordinators cannot be read: %v", err)
 	}
 
 	members := make([][]*nodeInfo, len(classes))

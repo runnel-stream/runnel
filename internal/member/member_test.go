@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"runnel.stream/runnel/internal/names"
 )
 
 func members(n int) []Member {
@@ -387,5 +389,58 @@ func TestFileCaps(t *testing.T) {
 	ms := v.Members()
 	if len(ms) != 2 || !ms[0].Has("trim") || len(ms[1].Caps) != 0 || AllHave(ms, "trim") {
 		t.Fatalf("Members = %+v", ms)
+	}
+}
+
+// A run goes to a member that is not the base one; to the base one only
+// while it is alone; and a namespace goes to any member.
+func TestRunOwnerLeavesTheBaseMemberOut(t *testing.T) {
+	base := Member{ID: "runnel-coordinator-base-1", Caps: []string{names.CapTrim, names.CapBase}}
+	w1 := Member{ID: "runnel-coordinator-a", Caps: []string{names.CapTrim}}
+	w2 := Member{ID: "runnel-coordinator-b", Caps: []string{names.CapTrim}}
+
+	s := NewSet(base.ID)
+	s.Replace([]Member{base})
+	m, self, ok := s.RunOwner(RunKey("ns", "uid-1"))
+	if !ok || !self || m.ID != base.ID {
+		t.Fatalf("alone, the base member owns a run: %v %v %v", m, self, ok)
+	}
+
+	s.Replace([]Member{base, w1, w2})
+	var toBase, nsToBase int
+	seen := map[string]int{}
+	for i := 0; i < 400; i++ {
+		key := RunKey("ns", fmt.Sprintf("uid-%d", i))
+		m, self, ok := s.RunOwner(key)
+		if !ok || self || m.ID == base.ID {
+			toBase++
+		}
+		seen[m.ID]++
+		// The same answer as a rendezvous over the two others alone.
+		want, _ := Rendezvous([]Member{w1, w2}, key)
+		if m.ID != want.ID {
+			t.Fatalf("%s: owner %s, want %s", key, m.ID, want.ID)
+		}
+		if m, _, _ := s.Owner(NamespaceKey(fmt.Sprintf("ns-%d", i))); m.ID == base.ID {
+			nsToBase++
+		}
+	}
+	if toBase != 0 {
+		t.Errorf("%d of 400 runs went to the base member beside two others", toBase)
+	}
+	if seen[w1.ID] == 0 || seen[w2.ID] == 0 {
+		t.Errorf("runs not spread over the others: %v", seen)
+	}
+	if nsToBase == 0 {
+		t.Error("no namespace went to the base member: it sweeps as any member does")
+	}
+
+	// Members are not modified by the filter.
+	if got := s.Members(); len(got) != 3 {
+		t.Errorf("members after RunOwner: %v", got)
+	}
+	s.Replace(nil)
+	if _, _, ok := s.RunOwner(RunKey("ns", "uid-1")); ok {
+		t.Error("no members: a run has no owner")
 	}
 }

@@ -68,6 +68,7 @@ Usage:
                  [--kubeconfig FILE] [--context NAME] [--yes] [--registry R] [--tag T]
                  [--image-pull-policy P] [--wait D] [--reapply] [--force-conflicts]
                  [--system-node-selector K=V]... [--system-toleration K=V:EFFECT]...
+                 [--worker-node-selector K=V]... [--worker-toleration K=V:EFFECT]...
                  [--coordinator-replicas N] [--coordinator-memory-request Q]
                  [--coordinator-memory-limit Q] [--pull-deadline D]
                  [--image-mirror FROM=TO]...
@@ -133,12 +134,16 @@ func runErr(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		"key=value: a node selector of Runnel's own pods (console, operator, coordinator, appliers); repeatable")
 	fs.Var((*placement.StringsFlag)(&opt.SystemTolerations), "system-toleration",
 		"key=value:Effect or key:Effect: a toleration of Runnel's own pods; repeatable")
+	fs.Var((*placement.StringsFlag)(&opt.WorkerNodeSelector), "worker-node-selector",
+		"key=value: the machines pipelines run on; a coordinator then runs on each of them and carries the runs, and one small coordinator stays beside the operator; repeatable")
+	fs.Var((*placement.StringsFlag)(&opt.WorkerTolerations), "worker-toleration",
+		"key=value:Effect or key:Effect: a toleration of the coordinators on those machines; repeatable; needs --worker-node-selector")
 	fs.IntVar(&opt.CoordinatorReplicas, "coordinator-replicas", 0,
-		"replicas of the coordinator Deployment, 1 to 10 (default: the manifest's 2); 1 restarts with a short outage")
+		"replicas of the coordinator Deployment, 1 to 10 (default: the manifest's 2); 1 restarts with a short outage; ignored, with a warning, with --worker-node-selector")
 	fs.StringVar(&opt.CoordinatorMemoryRequest, "coordinator-memory-request", "",
-		"memory request of each coordinator, what the scheduler reserves (default: the manifest's 768Mi)")
+		"memory request of each coordinator, what the scheduler reserves (default: the manifest's 768Mi); ignored, with a warning, with --worker-node-selector: the request is then the limit")
 	fs.StringVar(&opt.CoordinatorMemoryLimit, "coordinator-memory-limit", "",
-		"memory limit of each coordinator, at least 64Mi; also its --memory-limit (default: the manifest's 2Gi)")
+		"memory limit of each coordinator, at least 64Mi; also its --memory-limit (default: the manifest's 2Gi); with --worker-node-selector, the request and limit of each coordinator on those machines (default 1Gi)")
 	fs.StringVar(&opt.PullDeadline, "pull-deadline", "",
 		"the operator's --pull-deadline, at least 1m: how long a node's image may keep failing to pull, from its first failed pull, before the run fails (default: the operator's 5m)")
 	fs.Var((*placement.StringsFlag)(&opt.ImageMirrors), "image-mirror",

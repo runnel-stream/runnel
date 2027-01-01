@@ -255,6 +255,8 @@ type config struct {
 	historyCompact        time.Duration
 	historyCompactSettle  time.Duration
 	membersFile, memberID string
+	// base: the replica announces names.CapBase.
+	base bool
 
 	// With --kube: the queue sweeps' interval and the queue API's caps.
 	queueSweep             time.Duration
@@ -350,6 +352,7 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (co
 	fs.IntVar(&c.kubeBurst, "kube-api-burst", kube.DefaultBurst, "burst allowed above --kube-api-qps")
 	fs.StringVar(&c.membersFile, "members-file", "", "JSON file of the coordinator replicas, each {id, shimAddr, apiAddr, caps}; read again when it changes (needs --member-id; not with --kube)")
 	fs.StringVar(&c.memberID, "member-id", "", "this replica's id in --members-file")
+	fs.BoolVar(&c.base, "base", false, "announce this replica as the base one: it owns a run only while no replica without --base is a member (with --kube, or alone)")
 	fs.DurationVar(&c.leaseDuration, "lease-duration", kube.DefaultLeaseDuration,
 		"with --kube: a replica whose Lease has not been seen renewed for this long is no longer a member")
 	fs.DurationVar(&c.leaseRenew, "lease-renew", kube.DefaultLeaseRenew,
@@ -532,7 +535,7 @@ func (c *config) kubeMember(getenv func(string) string) error {
 		ID:       env[envPodName],
 		ShimAddr: net.JoinHostPort(env[envPodIP], ports["--listen"]),
 		APIAddr:  net.JoinHostPort(env[envPodIP], ports["--api-listen"]),
-		Caps:     capabilities,
+		Caps:     c.caps(),
 	}
 	return nil
 }
@@ -898,7 +901,7 @@ func membership(c config, b backends) (member.View, func()) {
 		return member.NewFile(c.membersFile, c.memberID, membersPoll)
 	}
 	// Alone, the replica owns every run; its addresses are never handed out.
-	return member.Single(member.Member{ID: c.memberID, Caps: capabilities}), func() {}
+	return member.Single(member.Member{ID: c.memberID, Caps: c.caps()}), func() {}
 }
 
 // trimAllowed is the trim gate's question (coord.Config.CanTrim): does
@@ -979,6 +982,14 @@ func storeBound(c config) time.Duration { return 2 * c.s3.Timeout }
 // membership (member.Member.Caps). With --members-file each member's are
 // read from the file, which whoever writes it fills in.
 var capabilities = []string{names.CapTrim}
+
+// caps are capabilities, and names.CapBase with --base.
+func (c config) caps() []string {
+	if c.base {
+		return append([]string{names.CapBase}, capabilities...)
+	}
+	return capabilities
+}
 
 // reassignLoop evicts the runs that moved away, at start and after every
 // change of view, until ctx ends.

@@ -46,6 +46,18 @@ func TestPrintNodes(t *testing.T) {
 	require.Equal(t, nodesTable, out.String())
 }
 
+// The coordinators' line is there only with worker coordinators.
+func TestPrintNodesCoordinators(t *testing.T) {
+	with := func(c string) string {
+		var out bytes.Buffer
+		require.NoError(t, printNodes([]byte(strings.Replace(nodesAnswer, `"otherNodes"`, `"coordinators":`+c+`,"otherNodes"`, 1)), &out))
+		return out.String()
+	}
+	require.Equal(t, "Coordinators: 3 worker coordinators on 3 machines, 1 base\n"+nodesTable, with(`{"workers":3,"machines":3,"base":1}`))
+	require.Equal(t, "Coordinators: 0 worker coordinators on 1 machine, 1 base\n"+nodesTable, with(`{"workers":0,"machines":1,"base":1}`))
+	require.Equal(t, nodesTable, with("null"))
+}
+
 func TestPrintNodesManyClasses(t *testing.T) {
 	var cs []string
 	for i := range fewClasses + 1 {

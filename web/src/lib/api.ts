@@ -96,8 +96,24 @@ async function call(path: string, init: { method: Method; headers: Record<string
 // answerError reads a non-2xx answer into the ApiError it stands for: its
 // status, its message and its JSON body (see errorAnswer).
 export async function answerError(res: Response): Promise<ApiError> {
-  const { message, body } = errorAnswer(await res.text())
+  const text = await res.text()
+  if (isPage(res.headers.get('Content-Type'), text)) return new ApiError(res.status, pageMessage(res.status, text))
+  const { message, body } = errorAnswer(text)
   return new ApiError(res.status, message || `HTTP ${res.status}`, body)
+}
+
+// isPage reports whether an error answer is an HTML page: one a proxy in
+// front of the console wrote (a gateway's 502, a sign-in page), never the
+// console. Its markup is not a message to show.
+function isPage(contentType: string | null, text: string): boolean {
+  return (contentType ?? '').toLowerCase().includes('text/html') || /^\s*<(!doctype|html)[\s>]/i.test(text)
+}
+
+// pageMessage is what is shown for a page: its status and its title, as
+// text, when it has one.
+function pageMessage(status: number, text: string): string {
+  const title = /<title[^>]*>([^<]*)<\/title>/i.exec(text)?.[1].replace(/\s+/g, ' ').trim()
+  return title ? `HTTP ${status}: ${title.slice(0, 120)}` : `HTTP ${status}`
 }
 
 // errorAnswer reads an error answer: its message, the {"error"} when it

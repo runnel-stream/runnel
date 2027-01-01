@@ -329,6 +329,44 @@ func TestRecipes(t *testing.T) {
 			{"day": "2026-12-28", "orders": 1.0, "revenue": "8.75"},
 		}, got)
 	})
+
+	t.Run("load-then-dbt", func(t *testing.T) {
+		// A load that takes forty seconds, and a real dbt behind it with
+		// startAfterInput: dbt's table is made by a later transaction than
+		// the load's row. Without the option dbt, which needs some ten
+		// seconds to fetch and parse the project, would be done first.
+		query("make-load-marks", `CREATE TABLE load_marks (at timestamptz)`)
+		p := r.recipe("dbt-then-slack")
+		p["metadata"].(obj)["name"] = "load-then-dbt"
+		models := node(t, p, "models")
+		models["startAfterInput"] = true
+		cfg := models["config"].(obj)
+		if ref := os.Getenv(dbtRefEnv); ref != "" {
+			cfg["project"].(obj)["git"].(obj)["ref"] = ref
+		}
+		target := cfg["target"].(obj)
+		target["host"], target["user"], target["sslmode"] = pgHost, "postgres", "disable"
+		spec := p["spec"].(obj)
+		spec["nodes"] = []any{
+			obj{"id": "start", "rill": "inline@0.1.1", "config": obj{"value": "go"}},
+			obj{"id": "load", "rill": "sql@0.1.4", "credentials": obj{"static": "shop-db"}, "config": with(db, obj{"mode": "query",
+				"query": `INSERT INTO load_marks (at) SELECT clock_timestamp() FROM pg_sleep(40) RETURNING at`})},
+			models,
+			obj{"id": "end", "rill": "devnull@0.1.0"},
+		}
+		spec["edges"] = []any{obj{"from": "start", "to": "load"}, obj{"from": "load", "to": "models"}, obj{"from": "models", "to": "end"}}
+		r.apply(ctx, p)
+
+		run := r.runFor(ctx, dbtRunWait, "load-then-dbt", nil)
+		require.Len(t, r.rows(ctx, run, "load"), 1, "the load's row")
+		require.Len(t, r.rows(ctx, run, "models"), 9, "a seed, two models and six tests")
+		_, logs := c.call(ctx, http.MethodGet, recipeEnv+"/runs/"+run+"/logs?node=models", nil)
+		require.Contains(t, string(logs), "startAfterInput: the process starts when the node's input has ended; waiting")
+		require.Contains(t, string(logs), "startAfterInput: the input ended after")
+		got := query("read-load-order", `SELECT (SELECT xmin::text::bigint FROM pg_class WHERE oid = 'analytics.daily_revenue'::regclass) >
+			(SELECT max(xmin::text::bigint) FROM load_marks) AS dbt_after_load`)
+		require.Equal(t, []obj{{"dbt_after_load": true}}, got)
+	})
 }
 
 // chain is a Pipeline of an inline node, n and a devnull node, for a node

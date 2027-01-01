@@ -4393,6 +4393,14 @@ rules:
   - secrets
   verbs:
   - get
+- apiGroups:
+  - apps
+  resourceNames:
+  - runnel-coordinator-worker
+  resources:
+  - daemonsets
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

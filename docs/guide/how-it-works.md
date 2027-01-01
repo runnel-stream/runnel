@@ -165,6 +165,29 @@ calls.
 | query | Answers SQL over the run history. |
 | your bucket | GCS or S3. On your machine, `runnel up` puts MinIO there. |
 
+On a cluster the console, the operator and the credential broker run on the
+machines you keep for them, the system machines. The coordinators, which
+carry the rows, can run in one of two places.
+
+By default `runnel install` puts two coordinators beside the operator and the
+console. All rows of all Runs then pass through the system machines, so those
+must be large enough for that traffic.
+
+With `runnel install --worker-node-selector K=V` a coordinator runs on each
+machine that runs pipelines. Their number follows the number of machines, and
+the rows do not pass through the system machines. One small coordinator
+remains beside the operator. It serves the queue API and cleanup, and carries
+a Run only while no other coordinator is there, for example while the pool
+for pipelines is scaled to zero.
+
+Use the second layout when your cluster has a separate pool for pipelines: pipeline
+load then cannot take down the machines that run the operator and the
+console. It has two costs. Each of those machines gives some of its memory
+(1Gi by default) to its coordinator, and when a machine joins or leaves, some
+Runs move to another coordinator and pause for 10 to 17 seconds, without
+losing data. The [operations guide](https://github.com/runnel-stream/runnel/blob/main/docs/guide/operations.md#coordinators-on-the-worker-machines)
+has the details. On your own machine, `runnel up` runs one coordinator.
+
 ## What happens in a Run
 
 1. **You write a Pipeline**, in the console, with the CLI, or by asking an
@@ -190,8 +213,10 @@ calls.
 
 Cheap machines are taken back by the cloud with little warning, so a node
 has to survive losing its pod. The operator makes a new pod, and the
-coordinator knows what the old one had already passed on. What the node does
-then is its `recovery` mode:
+coordinator knows what the old one had already passed on. If a coordinator
+was on that machine, another one, or its replacement, takes over its Runs and
+reads what was passed on from the bucket. What the node does then is its
+`recovery` mode:
 
 | `recovery` | What a restarted node does |
 |---|---|

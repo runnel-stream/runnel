@@ -91,6 +91,9 @@ func Up(ctx context.Context, d Deps, opt UpOptions, out io.Writer) (*rest.Config
 		err := d.Install(ctx, cfg, install.Options{
 			Registry: opt.Registry, Tag: opt.Tag, Version: opt.Version, Wait: opt.Wait,
 			DevMinIO: true, DevMinIOPersistent: true, Local: true,
+			// No WorkerNodeSelector: the cluster has one machine, so worker
+			// coordinators would be a second coordinator beside the base one
+			// on the same node, and separate nothing.
 			CoordinatorReplicas:      1,
 			CoordinatorMemoryRequest: "256Mi",
 			CoordinatorMemoryLimit:   "1Gi",

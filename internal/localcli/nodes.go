@@ -98,14 +98,21 @@ type nodeClass struct {
 	IdleSince           *time.Time       `json:"idleSince"`
 }
 
-// printNodes prints the table of the node classes in body, the console's
-// answer, and a warning per class whose GPUs have been idle for long.
+// printNodes prints the worker coordinators, if there are any, and the
+// table of the node classes in body, the console's answer, and a warning per class whose GPUs have been idle for long.
 func printNodes(body []byte, out io.Writer) error {
 	var a struct {
 		NodeClasses  []nodeClass `json:"nodeClasses"`
 		OtherNodes   *int        `json:"otherNodes"`
 		NodesAsOf    *time.Time  `json:"nodesAsOf"`
 		NodesMessage string      `json:"nodesMessage"`
+		// Coordinators is nil without worker coordinators, and from a
+		// console that does not count them.
+		Coordinators *struct {
+			Workers  int `json:"workers"`
+			Machines int `json:"machines"`
+			Base     int `json:"base"`
+		} `json:"coordinators"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
 		return fmt.Errorf("the console's answer: %w", err)
@@ -115,6 +122,9 @@ func printNodes(body []byte, out io.Writer) error {
 			return errors.New("this version of Runnel does not count nodes")
 		}
 		return errors.New(clean(a.NodesMessage))
+	}
+	if c := a.Coordinators; c != nil {
+		fmt.Fprintf(out, "Coordinators: %s on %s, %d base\n", count(c.Workers, "worker coordinator"), count(c.Machines, "machine"), c.Base)
 	}
 	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -150,6 +160,14 @@ func printNodes(body []byte, out io.Writer) error {
 		fmt.Fprintln(out, w)
 	}
 	return nil
+}
+
+// count is n things: "1 machine", "3 machines".
+func count(n int, thing string) string {
+	if n != 1 {
+		thing += "s"
+	}
+	return fmt.Sprintf("%d %s", n, thing)
 }
 
 func (c *nodeClass) nodes() string {

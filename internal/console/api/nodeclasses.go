@@ -32,12 +32,14 @@ type nodeClassSummary struct {
 // many Nodes no class matches: a number beside the list and not an entry of
 // it, since every entry is a class that may be picked. NodesAsOf is when
 // the Nodes were read; both are left out when they could not be, and
-// NodesMessage says why, or what else is unknown.
+// NodesMessage says why, or what else is unknown. Coordinators is there
+// only with worker coordinators.
 type nodeClassesView struct {
 	NodeClasses  []nodeClassSummary `json:"nodeClasses"`
 	OtherNodes   *int               `json:"otherNodes,omitempty"`
 	NodesAsOf    *time.Time         `json:"nodesAsOf,omitempty"`
 	NodesMessage string             `json:"nodesMessage,omitempty"`
+	Coordinators *coordinatorCounts `json:"coordinators,omitempty"`
 }
 
 // listNodeClasses answers GET /api/nodeclasses: the installation's
@@ -57,6 +59,7 @@ func (a *api) listNodeClasses(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		counts = rep.byClass
 		out.OtherNodes, out.NodesAsOf, out.NodesMessage = &rep.other, &rep.asOf, rep.message
+		out.Coordinators = rep.coordinators
 	case apierrors.IsForbidden(err):
 		out.NodesMessage = "the console may not list nodes: its ClusterRole predates this version; install this version again (or apply deploy/base)"
 	default:

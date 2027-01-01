@@ -24,7 +24,7 @@ Contents:
 - [Queues](#queues): [who does what](#who-does-what-for-queues), [the flags](#the-flags-of-queues), [reading the queue metrics](#reading-the-queue-metrics), [when the coordinator or the operator is away](#when-the-coordinator-or-the-operator-is-away), [sizing queues](#sizing-queues)
 - [Schedules](#schedules): [who does what](#who-does-what-for-schedules), [the rights](#the-rights-of-schedules), [upgrading](#upgrading-to-schedules)
 - [Alerts (Notifiers)](#alerts-notifiers): [who does what](#who-does-what-for-notifiers), [the rights](#the-rights-of-notifiers), [egress](#egress-of-notifiers), [the test-only flag](#the-test-only-flag-of-notifiers), [upgrading](#upgrading-to-notifiers)
-- [Sizing](#sizing), with [coordinator memory](#coordinator-memory)
+- [Sizing](#sizing), with [coordinator memory](#coordinator-memory) and [coordinators on the worker machines](#coordinators-on-the-worker-machines)
 - [Upgrades](#upgrades), with [runs that ended before this version are kept](#runs-that-ended-before-this-version-are-kept), [rolling the coordinators back past this version](#rolling-the-coordinators-back-past-this-version) (past trimming), [the `next/` objects](#the-next-objects) and [rolling back past the `next/` objects](#rolling-back-past-the-next-objects)
 - [Pulling node images from a mirror](#pulling-node-images-from-a-mirror)
 - [Running on preemptible nodes](#running-on-preemptible-nodes)
@@ -60,8 +60,10 @@ There are three ways to have them scraped:
   `PodMonitor` for each Deployment, in `runnel-system`, on the container
   port named `metrics`. Your Prometheus must select PodMonitors in
   `runnel-system`.
-- **Your own scrape configuration**, on the pods of the two Deployments in
-  `runnel-system` and the ports above.
+- **Your own scrape configuration**, on the operator's and the
+  coordinators' pods in `runnel-system` and the ports above. Coordinators on
+  the worker machines are pods of the DaemonSet `runnel-coordinator-worker`,
+  with the same label `app.kubernetes.io/name: runnel-coordinator`.
 
 Whatever the way, the scraper's namespace must carry the label
 `runnel.stream/scrape=enabled`:
@@ -1657,7 +1659,7 @@ machine):
   (`docs/measurements/2026-plan-6.md`); the shipped request of 768Mi fits
   that.
 
-So the shipped request and limit (768Mi, 2Gi) are known to fit a
+So the request and limit of the default layout (768Mi, 2Gi) are known to fit a
 coordinator with a few busy streams, and known not to fit 32 streams of
 the measured shape.
 
@@ -1685,8 +1687,64 @@ Between a few busy streams (known to fit) and the 32 measured (known not
 to), watch `process_resident_memory_bytes` against the limit (the alert
 above) on your own load, and raise the container's limit (the flag
 follows it) or run more coordinator replicas before resident memory nears
-the limit. A rework of the write path that
-would cut the memory per stream is left to the scale plan.
+the limit. With coordinators on the worker machines there is no number of
+replicas to set: raise `--coordinator-memory-limit` (1Gi there by default).
+A rework of the write path that would cut the memory per stream is left to
+the scale plan.
+
+### Coordinators on the worker machines
+
+By default the coordinators run where `--system-node-selector` puts the
+operator and the console, and every row of every Run passes through that
+machine. `runnel install --worker-node-selector K=V` names the machines
+pipelines run on instead. Use it on a cluster with a separate pool for
+pipelines: their load then cannot take down the machines that run the
+operator and the console. The DaemonSet `runnel-coordinator-worker` keeps
+one coordinator on each of them, and the Runs are spread over these.
+`--worker-toleration K=V:EFFECT` lets them onto tainted machines. Their
+number follows the machines, so the autoscaler of the pool decides it.
+
+One base coordinator stays beside the operator, as the Deployment
+`runnel-coordinator`. Without it a pool scaled to zero would leave nobody to
+take queue pushes, sweep old data or show the rows of ended Runs. It owns a
+Run only while no worker coordinator is a member. It is small (512Mi, with a
+64 MiB segment cache), so a pool that stays at zero while many Runs wait for
+machines is the one case where it may be short of memory.
+
+While worker coordinators are there, the system machines carry no rows, so
+size them for the operator, the console, the broker and the base
+coordinator. Measured on a real cluster on 2027-01-01 with six Runs at once:
+the system machine, an e2-small with 2 GB, stayed up, and its base
+coordinator used about 35 Mi.
+
+Each worker coordinator's memory request equals its limit: 1Gi, or
+`--coordinator-memory-limit`. The machine keeps all of it for the
+coordinator, and one that goes over is killed alone while the machine and
+its other pods stay up. Size it by "Coordinator memory" above. That memory is
+not there for pipeline pods, so count it when you choose the machine type.
+
+A machine that joins or leaves moves Runs, about one in N with N worker
+coordinators. Each moved Run pauses for 10 to 17 seconds; no node restarts
+and no attempt is lost. When a machine is taken away without notice, its Runs
+wait up to 15 seconds more, until the coordinator's Lease has run out. In a
+pool that grows and shrinks all day this happens often. The DaemonSet does
+not keep a machine alive: the autoscaler still removes one that runs no
+pipeline pod, and the Runs its coordinator owned move.
+
+An upgrade starts the new coordinator on a machine before the old one
+leaves, so for that time the machine needs room for both. On a full machine
+the new pod stays `Pending` and the old one goes on working until a pipeline
+pod ends; `runnel install` then reports that the DaemonSet is not available.
+Run it again later, or with a longer `--wait`.
+
+The first install with the flags starts the worker coordinators, waits for
+them, and only then shrinks the Deployment to the base one. An install
+without the flags goes the other way round and removes the DaemonSet last.
+`runnel status` shows the result in one line:
+
+```text
+Coordinators: 3 worker coordinators on 3 machines, 1 base
+```
 
 ## Upgrades
 
@@ -1868,7 +1926,8 @@ been trimmed is therefore stuck under the earlier version, whatever
 `--trim-interval` says; nothing is served from a gap, and runs without
 `retention.trimConsumed` are unaffected. Before rolling back:
 
-1. Set `--trim-interval=0` on every coordinator and wait for the rollout,
+1. Set `--trim-interval=0` on every coordinator (the DaemonSet
+   `runnel-coordinator-worker` too, if there is one) and wait for the rollout,
    so that nothing more is trimmed (and no trim can race an earlier
    version's coordinator while this one's gate has not yet seen its
    Lease). This also stops checkpoint cleanup.
@@ -2058,12 +2117,19 @@ a kind cluster under running pipelines (`test/kind/nodeloss_test.go`);
 the figures are in `docs/measurements/2026-plan-7.md`, "Recovery after a
 node loss".
 
-**Where each component goes.** The operator, the coordinators and an
-object store that runs in the cluster (such as the dev MinIO) belong on
-nodes that stay. `deploy/base` gives them no tolerations, so a tainted
-preemptible pool keeps them off; if your pool is not tainted, give their
-Deployments a `nodeSelector` or an affinity for the stable pool. Pipeline
-pods go to the preemptible pool by a **node class**: a cluster-wide
+**Where each component goes.** The operator, the console and an object
+store that runs in the cluster (such as the dev MinIO) belong on nodes that
+stay. `deploy/base` gives them no tolerations, so a tainted preemptible pool
+keeps them off; if your pool is not tainted, place them on the stable pool
+with `runnel install --system-node-selector`. The coordinators are by
+default placed with them. They can also run on the preemptible machines
+themselves, one on each (`--worker-node-selector` and
+`--worker-toleration`): pipeline load then cannot take down the stable
+machines. A machine that is taken back then takes its coordinator along, and
+the Runs that one owned pause while another takes them over ([Coordinators on
+the worker machines](#coordinators-on-the-worker-machines)).
+
+Pipeline pods go to the preemptible pool by a **node class**: a cluster-wide
 `NodeClass` holding a `nodeSelector`, `tolerations` and default
 `resources`, named by an environment as its default or by a pipeline node
 (`nodeClass`), which the operator merges into every pod of that node,
@@ -2561,7 +2627,7 @@ Each with what an operator sees and what to do.
     not measured. Until then the batch stays held unless a newer pod of
     the slot connects;
   - no PodDisruptionBudget is shipped for the operator or the
-    coordinator (`deploy/README.md`, "Scale the coordinator"); add one
+    coordinator's Deployment (`deploy/README.md`, "Scale the coordinator"); add one
     if the stable pool is drained for upgrades.
 
 ## Platforms

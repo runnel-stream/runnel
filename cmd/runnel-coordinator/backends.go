@@ -276,7 +276,7 @@ type ownership struct{ view member.View }
 // An owner elsewhere without a shim address counts as a membership not
 // known: never a REDIRECT to "".
 func (o ownership) Owner(namespace, runUID string) (string, bool, bool) {
-	m, self, ok := o.view.Owner(member.RunKey(namespace, runUID))
+	m, self, ok := o.view.RunOwner(member.RunKey(namespace, runUID))
 	if ok && !self && m.ShimAddr == "" {
 		return "", false, false
 	}
@@ -297,7 +297,7 @@ func ownsNamespace(view member.View) func(namespace string) bool {
 // an owner elsewhere without one counts as a membership not known.
 func apiOwner(view member.View) coordapi.Owner {
 	return func(namespace, runUID string) (string, bool, bool) {
-		m, self, ok := view.Owner(member.RunKey(namespace, runUID))
+		m, self, ok := view.RunOwner(member.RunKey(namespace, runUID))
 		if ok && !self && m.APIAddr == "" {
 			return "", false, false
 		}

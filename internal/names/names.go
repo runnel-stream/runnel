@@ -152,6 +152,16 @@ const (
 	DefaultServiceAccount = "default"
 	// CoordinatorName is the coordinator's name: its Service and Deployment.
 	CoordinatorName = Product + "-coordinator"
+	// WorkerCoordinatorName is the DaemonSet of the coordinators on the
+	// machines pipelines run on (runnel install --worker-node-selector).
+	// Its pods' names begin with CoordinatorPodPrefix.
+	WorkerCoordinatorName = CoordinatorName + "-worker"
+	// LabelCoordinatorRole, with the value CoordinatorRoleWorker, tells
+	// that DaemonSet's pods from the coordinator Deployment's, which do
+	// not have it. The Service and the NetworkPolicies select both by
+	// LabelAppName alone.
+	LabelCoordinatorRole  = APIGroup + "/coordinator-role"
+	CoordinatorRoleWorker = "worker"
 	// CoordinatorServerName is the one name every client verifies the
 	// coordinator's serving certificate under, whatever address it dialled.
 	CoordinatorServerName = CoordinatorName + "." + SystemNamespace + ".svc"
@@ -589,6 +599,11 @@ const (
 	// while a run is in progress on rules that rely on it (old
 	// checkpoints; trimming).
 	CapTrim = "trim"
+	// CapBase: the coordinator is the one kept beside the operator for
+	// what must work while no machine runs pipelines (the queue API, the
+	// sweeps). It owns a run only while no member without CapBase is
+	// there; see member.View.RunOwner.
+	CapBase = "base"
 )
 
 // CoordinatorLeasePolicy is the ValidatingAdmissionPolicy, and its
@@ -817,7 +832,7 @@ const (
 )
 
 // CoordinatorPodPrefix starts the name of every pod of the coordinator's
-// Deployment, and so of every membership Lease: CoordinatorLeasePolicy lets
+// Deployment and of the DaemonSet WorkerCoordinatorName, and so of every membership Lease: CoordinatorLeasePolicy lets
 // the coordinator write only Leases named with it.
 const CoordinatorPodPrefix = CoordinatorName + "-"
 

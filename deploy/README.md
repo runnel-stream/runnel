@@ -98,12 +98,15 @@ binary, field manager `runnel-install`) with the images
 the CLI's version), the `--shim-image` and
 `--applier-image` arguments included, adds the storage objects, creates
 the Secret `runnel-console` with a random token unless it exists, and waits
-up to `--wait` (5m) for the Deployments. The coordinator's pod template
+up to `--wait` (5m) for the Deployments (and, with
+`--worker-node-selector`, the coordinators on those machines). The coordinator's pod template
 carries a fingerprint of the storage ConfigMap's data and of the storage
 Secret's UID and resourceVersion (`runnel.stream/storage`), so a change of
 storage rolls its pods, which read the storage only when they start. It
 never deletes anything (except the Secret `runnel-platform` when asked
-with `--platform-disconnect`; see "Connecting to a platform") and refuses to install over a newer Runnel (the
+with `--platform-disconnect`, see "Connecting to a platform", and the
+DaemonSet `runnel-coordinator-worker` when installed without
+`--worker-node-selector`) and refuses to install over a newer Runnel (the
 highest `runnel.stream/version` of the operator, coordinator and console
 Deployments). It does nothing when the hash of the rendered manifests
 (`runnel.stream/manifest-hash`) matches the cluster's and the console's
@@ -264,6 +267,32 @@ the limit caps what a coordinator may use under load, and big streams need
 more (see "Scale the coordinator"). On a single small node, such as one
 e2-small, `--coordinator-replicas 1 --coordinator-memory-request 256Mi
 --coordinator-memory-limit 1Gi` leaves room for Runnel's other pods. Like the replicas, give them on every install.
+
+`--worker-node-selector K=V` (repeatable) names the machines pipelines run
+on. Every row of a Run passes through its coordinator, so with this flag a
+coordinator runs on each of those machines, as the DaemonSet
+`runnel-coordinator-worker`, and the data stays off the machine of the
+operator and the console. Use it when pipelines have a pool of their own:
+their load then cannot take down the machines that run the operator and the
+console. `--worker-toleration K=V:EFFECT` (repeatable,
+only with the selector) lets these coordinators onto tainted machines:
+
+```sh
+runnel install --context my-cluster --gcs-bucket BUCKET \
+  --system-node-selector pool=system \
+  --worker-node-selector pool=spot --worker-toleration spot=true:NoSchedule
+```
+
+The Deployment `runnel-coordinator` then becomes one small base coordinator
+beside the operator (512Mi). It keeps the queue API and the sweeps working
+while there is no worker machine, and it owns a Run only while no worker
+coordinator is there. Each worker coordinator's memory request equals its
+limit, 1Gi or what `--coordinator-memory-limit` gives.
+`--coordinator-replicas` and `--coordinator-memory-request` are ignored with
+a warning. Give the two flags on every `runnel install`: one without them
+removes the DaemonSet and puts the Deployment's replicas back. What this
+costs is in `docs/guide/operations.md`, "Coordinators on the worker
+machines".
 
 `--pull-deadline D` (at least `1m`) sets the operator's `--pull-deadline`:
 how long a node's image may keep failing to pull, counted from its first
@@ -743,7 +772,9 @@ There is no cluster-wide spot switch: a class gets spot VMs by selecting
 `cloud.google.com/gke-spot: "true"`, and node auto-provisioning then adds
 the `cloud.google.com/gke-spot` NoSchedule taint to the pool, as the pod
 tolerates it. Runnel's own pods (console, operator, coordinators) carry
-no tolerations by default, so they stay off the tainted spot pools.
+no tolerations by default, so they stay off the tainted spot pools;
+`--worker-node-selector` with `--worker-toleration` puts coordinators there
+on purpose (see "Install").
 
 To keep Runnel's own pods on a node pool of their own (say one labelled
 `runnel.stream/system=true` and tainted
@@ -760,7 +791,7 @@ Both flags repeat. `--system-node-selector key=value` adds to the pods'
 `nodeSelector`; `--system-toleration key=value:Effect` (or `key:Effect`
 for any value) adds a toleration, Effect one of `NoSchedule`,
 `PreferNoSchedule` and `NoExecute`. They place the console, the operator,
-the coordinator (and the dev MinIO with `--dev-minio`), and, passed on to
+the coordinator Deployment (and the dev MinIO with `--dev-minio`), and, passed on to
 the console as `--applier-node-selector` and `--applier-toleration`, each
 environment's applier. Pipeline pods are not affected: node classes place
 them. Run the same flags on every `runnel install`; one without them takes
@@ -1001,6 +1032,13 @@ history's flags (what is kept, the layout and the views are in
 
 ## Scale the coordinator
 
+How you scale depends on where the coordinators run. With
+`--worker-node-selector` there is one on each machine that runs pipelines, so
+their number follows the machines and `--coordinator-replicas` is ignored;
+see the operations guide, "Coordinators on the worker machines". Without it
+they are the replicas of a Deployment, two by default, and you set the
+number:
+
 ```sh
 runnel install --context my-cluster --gcs-bucket BUCKET --coordinator-replicas 3
 ```
@@ -1026,7 +1064,9 @@ to 17 seconds, while a membership change settles, as measured on
 backoff, redirects from a replica whose view has not caught up yet, and
 status rationing); see `docs/measurements/2026-plan-3.md`.
 
-**Memory.** Each coordinator requests 768Mi and is limited to 2Gi;
+**Memory.** Each coordinator of the default layout requests 768Mi and is
+limited to 2Gi (on worker machines both are 1Gi, and 512Mi for the base
+coordinator);
 `--memory-limit` passes the container's limit to the process, whose Go
 collector keeps the heap under 90 % of it, and `--segment-cache-bytes`
 (`256Mi`) is the budget of its one cache of segments. The limit is soft:
@@ -1035,8 +1075,8 @@ grows with the streams it writes and the readers that lag. The shipped
 values are known to fit a coordinator with a few busy streams and known
 not to fit the one larger load measured (32 streams); the formula and the
 measurements are in the operations guide, "Coordinator memory". Watch
-resident memory against the limit, and raise the limit or run more
-replicas before it nears it.
+resident memory against the limit, and raise the limit or, in the default
+layout, run more replicas before it nears it.
 
 The Deployment updates with `maxSurge: 1` and `maxUnavailable: 0`, so a
 new replica joins before an old one leaves (`runnel install

@@ -1472,3 +1472,297 @@ func TestInstallDevMinIOPersistent(t *testing.T) {
 	require.Nil(t, v.PersistentVolumeClaim)
 	require.NoError(t, claim(), "an install deletes nothing")
 }
+
+// --worker-node-selector: a DaemonSet of coordinators on the machines
+// pipelines run on, each with a memory request equal to its limit, and the
+// coordinator Deployment as the one base replica beside the operator.
+func TestRenderWorkerCoordinators(t *testing.T) {
+	gcs := baseOptions()
+	gcs.DevMinIO, gcs.GCSBucket = false, "b"
+	for name, opt := range map[string]Options{"dev-minio": baseOptions(), "gcs": gcs} {
+		t.Run(name, func(t *testing.T) {
+			opt.SystemNodeSelector = []string{"runnel.stream/system=true"}
+			opt.SystemTolerations = []string{"runnel.stream/system=true:NoSchedule"}
+			opt.WorkerNodeSelector = []string{"pool=spot"}
+			opt.WorkerTolerations = []string{"spot=true:NoSchedule"}
+			opt.CoordinatorMemoryLimit = "3Gi"
+			opt.CoordinatorReplicas = 4 // the workers' number is the machines'
+			require.NoError(t, opt.Validate())
+			objs, err := render(opt)
+			require.NoError(t, err)
+
+			var ds appsv1.DaemonSet
+			found := false
+			for _, u := range objs {
+				if u.GetKind() == "DaemonSet" {
+					require.False(t, found, "one DaemonSet")
+					found = true
+					require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &ds))
+				}
+			}
+			require.True(t, found)
+			require.Equal(t, names.WorkerCoordinatorName, ds.Name)
+			require.True(t, strings.HasPrefix(ds.Name+"-x", names.CoordinatorPodPrefix), "the Leases' policy wants the pods' names to begin so")
+			require.Equal(t, names.SystemNamespace, ds.Namespace)
+			require.Equal(t, opt.Version, ds.Annotations[versionAnnotation])
+			sel := map[string]string{"app.kubernetes.io/name": names.CoordinatorName, names.LabelCoordinatorRole: "worker"}
+			require.Equal(t, sel, ds.Spec.Selector.MatchLabels)
+			for k, v := range sel {
+				require.Equal(t, v, ds.Spec.Template.Labels[k], k)
+			}
+			require.Equal(t, 1, ds.Spec.UpdateStrategy.RollingUpdate.MaxSurge.IntValue())
+			require.Equal(t, 0, ds.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable.IntValue())
+			ps := ds.Spec.Template.Spec
+			require.Equal(t, map[string]string{"pool": "spot"}, ps.NodeSelector, "the workers' placement, not the system's")
+			require.Equal(t, []corev1.Toleration{{Key: "spot", Operator: corev1.TolerationOpEqual, Value: "true", Effect: corev1.TaintEffectNoSchedule}}, ps.Tolerations)
+			c := ps.Containers[0]
+			require.Equal(t, "coordinator", c.Name)
+			require.Equal(t, "3Gi", c.Resources.Limits.Memory().String())
+			require.Equal(t, "3Gi", c.Resources.Requests.Memory().String(), "the request is the limit")
+			require.NotContains(t, c.Args, "--base")
+			require.Equal(t, opt.GCSBucket != "", slices.Contains(c.Args, "--gcs-bucket=$(GCS_BUCKET)"), "the same pod as the Deployment's")
+
+			// The Deployment: the base replica, where the system pods are.
+			var dep appsv1.Deployment
+			for _, u := range objs {
+				if u.GetKind() == "Deployment" && u.GetName() == names.CoordinatorName {
+					require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &dep))
+				}
+			}
+			require.EqualValues(t, 1, *dep.Spec.Replicas)
+			require.Equal(t, 0, dep.Spec.Strategy.RollingUpdate.MaxSurge.IntValue())
+			base := dep.Spec.Template.Spec
+			require.Equal(t, map[string]string{"runnel.stream/system": "true"}, base.NodeSelector)
+			require.NotContains(t, dep.Spec.Template.Labels, names.LabelCoordinatorRole, "the Deployment's selector is as it was")
+			bc := base.Containers[0]
+			require.Equal(t, "--base", bc.Args[len(bc.Args)-1])
+			require.Contains(t, bc.Args, "--segment-cache-bytes="+baseCoordinatorCache)
+			require.Less(t, slices.Index(bc.Args, "--segment-cache-bytes=256Mi"), slices.Index(bc.Args, "--segment-cache-bytes="+baseCoordinatorCache), "the later one wins")
+			require.Equal(t, baseCoordinatorMemory.String(), bc.Resources.Limits.Memory().String())
+			require.Equal(t, baseCoordinatorMemory.String(), bc.Resources.Requests.Memory().String())
+		})
+	}
+}
+
+func TestWorkerCoordinatorsDefaultsAndRefusals(t *testing.T) {
+	opt := baseOptions()
+	opt.WorkerNodeSelector = []string{"pool=spot"}
+	require.NoError(t, opt.Validate())
+	objs, err := render(opt)
+	require.NoError(t, err)
+	for _, u := range objs {
+		if u.GetKind() != "DaemonSet" {
+			continue
+		}
+		var ds appsv1.DaemonSet
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &ds))
+		r := ds.Spec.Template.Spec.Containers[0].Resources
+		require.Equal(t, defaultWorkerCoordinatorMemory.String(), r.Limits.Memory().String())
+		require.Equal(t, defaultWorkerCoordinatorMemory.String(), r.Requests.Memory().String())
+		require.Empty(t, ds.Spec.Template.Spec.Tolerations)
+	}
+
+	// Without the flag nothing of it is rendered.
+	objs, err = render(baseOptions())
+	require.NoError(t, err)
+	for _, u := range objs {
+		require.NotEqual(t, "DaemonSet", u.GetKind())
+	}
+
+	bad := baseOptions()
+	bad.WorkerTolerations = []string{"spot=true:NoSchedule"}
+	require.ErrorContains(t, bad.Validate(), "--worker-toleration needs --worker-node-selector")
+	bad = baseOptions()
+	bad.WorkerNodeSelector = []string{"nope"}
+	require.ErrorContains(t, bad.Validate(), "--worker-node-selector")
+}
+
+// The options that worker coordinators make meaningless are said, one line
+// each, and do not fail the install.
+func TestWorkerCoordinatorsWarnIgnored(t *testing.T) {
+	warned := func(opt Options) string {
+		t.Helper()
+		require.NoError(t, opt.Validate())
+		var out bytes.Buffer
+		opt.warnIgnored(&out)
+		return out.String()
+	}
+	opt := baseOptions()
+	opt.CoordinatorReplicas, opt.CoordinatorMemoryRequest = 3, "512Mi"
+	require.Empty(t, warned(opt), "both count without worker coordinators")
+	opt.WorkerNodeSelector = []string{"pool=spot"}
+	lines := strings.Split(strings.TrimSpace(warned(opt)), "\n")
+	require.Len(t, lines, 2)
+	require.Contains(t, lines[0], "warning: --coordinator-replicas 3 is ignored with --worker-node-selector")
+	require.Contains(t, lines[1], "warning: --coordinator-memory-request 512Mi is ignored with --worker-node-selector")
+	opt.CoordinatorReplicas, opt.CoordinatorMemoryRequest = 0, ""
+	require.Empty(t, warned(opt))
+
+	// The manifest's request (768Mi) is not a worker's: a limit below it
+	// needs no request beside it, and an ignored request above the limit is
+	// no error.
+	opt.CoordinatorMemoryLimit = "512Mi"
+	require.NoError(t, opt.Validate())
+	opt.CoordinatorMemoryRequest = "4Gi"
+	require.NoError(t, opt.Validate())
+	opt.CoordinatorMemoryRequest = "much"
+	require.ErrorContains(t, opt.Validate(), "--coordinator-memory-request")
+}
+
+// The workers are applied before the Deployment becomes the base replica.
+func TestRenderWorkersBeforeBase(t *testing.T) {
+	opt := baseOptions()
+	opt.WorkerNodeSelector = []string{"pool=spot"}
+	objs, err := render(opt)
+	require.NoError(t, err)
+	at := func(kind, name string) int {
+		i := slices.IndexFunc(objs, func(u *unstructured.Unstructured) bool { return u.GetKind() == kind && u.GetName() == name })
+		require.GreaterOrEqual(t, i, 0, "%s %s", kind, name)
+		return i
+	}
+	require.Less(t, at("DaemonSet", names.WorkerCoordinatorName), at("Deployment", names.CoordinatorName))
+}
+
+func TestCarriesRuns(t *testing.T) {
+	dep := func(available int32, args ...string) *appsv1.Deployment {
+		d := &appsv1.Deployment{}
+		d.Spec.Template.Spec.Containers = []corev1.Container{{Args: args}}
+		d.Status.AvailableReplicas = available
+		return d
+	}
+	require.False(t, carriesRuns(nil))
+	require.False(t, carriesRuns(dep(0, "--kube")), "none is up")
+	require.False(t, carriesRuns(dep(1, "--kube", "--base")))
+	require.True(t, carriesRuns(dep(2, "--kube")))
+}
+
+func TestWaitWorkers(t *testing.T) {
+	ds := func(desired, updated, available int32) *appsv1.DaemonSet {
+		return &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: names.SystemNamespace, Name: names.WorkerCoordinatorName},
+			Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: desired, UpdatedNumberScheduled: updated, NumberAvailable: available}}
+	}
+	for name, tc := range map[string]struct {
+		ds        *appsv1.DaemonSet
+		out, fail string
+	}{
+		"available":  {ds(3, 3, 3), "is available on 3 machines", ""},
+		"no machine": {ds(0, 0, 0), "no machine matches", ""},
+		"old pods":   {ds(3, 1, 3), "", "3 of 3 available, 1 updated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := waitWorkers(context.Background(), fake.NewClientset(tc.ds), -1, &out)
+			if tc.fail != "" {
+				require.ErrorContains(t, err, tc.fail)
+				return
+			}
+			require.NoError(t, err)
+			require.Contains(t, out.String(), tc.out)
+		})
+	}
+}
+
+// On an API server: the DaemonSet comes with the flags, a run with changed
+// flags applies, one with the same does nothing, a DaemonSet somebody
+// deleted comes back, and an install without the flags removes it and puts
+// the Deployment back as it was. One left behind (a failed removal) is
+// removed by the next install.
+func TestInstallWorkerCoordinators(t *testing.T) {
+	cfg, c := envtest.Start(t)
+	daemonSet := func() *appsv1.DaemonSet {
+		var ds appsv1.DaemonSet
+		err := c.Get(context.Background(), types.NamespacedName{Namespace: names.SystemNamespace, Name: names.WorkerCoordinatorName}, &ds)
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		require.NoError(t, err)
+		return &ds
+	}
+	const same = "already up to date"
+	opt := baseOptions()
+	opt.WorkerNodeSelector = []string{"pool=spot"}
+	opt.CoordinatorReplicas = 3
+	out := install(t, cfg, opt)
+	require.Contains(t, out, "warning: --coordinator-replicas 3 is ignored")
+	ds := daemonSet()
+	require.NotNil(t, ds)
+	dep := getDeployment(t, c, names.CoordinatorName)
+	require.NotEmpty(t, ds.Annotations[hashAnnotation])
+	require.Equal(t, dep.Annotations[hashAnnotation], ds.Annotations[hashAnnotation])
+	require.Equal(t, opt.Version, ds.Annotations[versionAnnotation])
+	require.NotEmpty(t, ds.Spec.Template.Annotations[storageAnnotation], "changed storage rolls the workers")
+	require.Equal(t, int32(1), *dep.Spec.Replicas)
+
+	require.Contains(t, install(t, cfg, opt), same)
+	opt.WorkerTolerations = []string{"spot=true:NoSchedule"}
+	require.NotContains(t, install(t, cfg, opt), same)
+	require.Len(t, daemonSet().Spec.Template.Spec.Tolerations, 1)
+	opt.WorkerNodeSelector = []string{"pool=other"}
+	require.NotContains(t, install(t, cfg, opt), same)
+	require.Equal(t, map[string]string{"pool": "other"}, daemonSet().Spec.Template.Spec.NodeSelector)
+
+	require.NoError(t, c.Delete(context.Background(), daemonSet()))
+	require.NotContains(t, install(t, cfg, opt), same)
+	ds = daemonSet()
+	require.NotNil(t, ds)
+
+	require.Contains(t, install(t, cfg, baseOptions()), "deleted DaemonSet")
+	require.Nil(t, daemonSet())
+	dep = getDeployment(t, c, names.CoordinatorName)
+	require.Equal(t, int32(2), *dep.Spec.Replicas)
+	require.NotContains(t, dep.Spec.Template.Spec.Containers[0].Args, "--base")
+	require.Contains(t, install(t, cfg, baseOptions()), same)
+
+	ds.ObjectMeta = metav1.ObjectMeta{Namespace: ds.Namespace, Name: ds.Name}
+	require.NoError(t, c.Create(context.Background(), ds))
+	require.Contains(t, install(t, cfg, baseOptions()), "deleted DaemonSet")
+	require.Nil(t, daemonSet())
+}
+
+// What selects the coordinator's pods selects the workers too: the Service,
+// the coordinator's NetworkPolicy and the development MinIO's. A worker's
+// pod takes no port of its machine, so that two fit beside each other
+// during an update (maxSurge).
+func TestWorkerCoordinatorsAreSelected(t *testing.T) {
+	opt := baseOptions()
+	opt.WorkerNodeSelector = []string{"pool=spot"}
+	objs, err := render(opt)
+	require.NoError(t, err)
+	var ds appsv1.DaemonSet
+	selectors := map[string]map[string]string{}
+	for _, u := range objs {
+		fields := map[string][]string{
+			"Service/" + names.CoordinatorName: {"spec", "selector"},
+			"NetworkPolicy/coordinator":        {"spec", "podSelector", "matchLabels"},
+		}[u.GetKind()+"/"+u.GetName()]
+		if fields != nil {
+			sel, _, err := unstructured.NestedStringMap(u.Object, fields...)
+			require.NoError(t, err)
+			selectors[u.GetKind()] = sel
+		}
+		if u.GetKind() == "NetworkPolicy" && u.GetName() == "minio" {
+			in, _, err := unstructured.NestedSlice(u.Object, "spec", "ingress")
+			require.NoError(t, err)
+			from := in[0].(map[string]any)["from"].([]any)[0].(map[string]any)
+			sel, _, err := unstructured.NestedStringMap(from, "podSelector", "matchLabels")
+			require.NoError(t, err)
+			selectors["minio"] = sel
+		}
+		if u.GetKind() == "DaemonSet" {
+			require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &ds))
+		}
+	}
+	require.Len(t, selectors, 3)
+	for what, sel := range selectors {
+		require.NotEmpty(t, sel, what)
+		for k, v := range sel {
+			require.Equal(t, v, ds.Spec.Template.Labels[k], "%s selects by %s", what, k)
+		}
+	}
+	require.False(t, ds.Spec.Template.Spec.HostNetwork)
+	for _, c := range ds.Spec.Template.Spec.Containers {
+		for _, p := range c.Ports {
+			require.Zero(t, p.HostPort, p.Name)
+		}
+	}
+}

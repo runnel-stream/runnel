@@ -76,7 +76,8 @@ Flags:
 const statusUsage = `runnel status shows whether Runnel runs, its version, and the nodes (machines)
 of each node class: how many, their GPUs, the age of the oldest, and since when
 no run has been on them. It warns when nodes with GPUs have been idle for more
-than 15 minutes.
+than 15 minutes. With coordinators on the machines pipelines run on (runnel
+install --worker-node-selector) it also counts those.
 
 Usage:
   runnel status

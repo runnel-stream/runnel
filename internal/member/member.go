@@ -18,6 +18,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"runnel.stream/runnel/internal/names"
 )
 
 // Member is one coordinator replica.
@@ -62,6 +64,11 @@ type View interface {
 	// replica. ok is false while the membership is not known yet, which
 	// includes a membership with no members.
 	Owner(key string) (m Member, self, ok bool)
+	// RunOwner is Owner for a run (key is a RunKey): among the members
+	// that do not announce names.CapBase, and among all members only when
+	// there is none of those. A base member is the coordinator kept where
+	// no pipeline runs, so a run goes to it only while no other is there.
+	RunOwner(key string) (m Member, self, ok bool)
 	// Members returns the current members sorted by ID. The caller may
 	// modify the returned slice.
 	Members() []Member
@@ -99,6 +106,28 @@ func score(id, key string) uint64 {
 // RunKey is the key a run is hashed by: its namespace, "/", and its UID.
 func RunKey(namespace, runUID string) string { return namespace + "/" + runUID }
 
+// runMembers are the members a run may go to: those that do not announce
+// names.CapBase, or all of members when every one does. It returns a part
+// of members or members itself, never modified.
+func runMembers(members []Member) []Member {
+	var out []Member
+	for i, m := range members {
+		if m.Has(names.CapBase) {
+			if out == nil {
+				out = slices.Clone(members[:i])
+			}
+			continue
+		}
+		if out != nil {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		return members
+	}
+	return out
+}
+
 // NamespaceKey is the key a namespace is hashed by, to choose the replica
 // that sweeps it: its name, which holds no "/" and so is never a RunKey.
 func NamespaceKey(namespace string) string { return namespace }
@@ -112,9 +141,10 @@ type single struct {
 	never chan struct{}
 }
 
-func (s single) Owner(string) (Member, bool, bool) { return s.self, true, true }
-func (s single) Members() []Member                 { return []Member{s.self} }
-func (s single) Changed() <-chan struct{}          { return s.never }
+func (s single) Owner(string) (Member, bool, bool)    { return s.self, true, true }
+func (s single) RunOwner(string) (Member, bool, bool) { return s.self, true, true }
+func (s single) Members() []Member                    { return []Member{s.self} }
+func (s single) Changed() <-chan struct{}             { return s.never }
 
 // Set is a View whose members are replaced by its caller. It is safe for
 // concurrent use. It starts with no members, so Owner reports ok false until
@@ -162,6 +192,14 @@ func (s *Set) Owner(key string) (m Member, self, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	m, ok = Rendezvous(s.members, key)
+	return m, ok && m.ID == s.selfID, ok
+}
+
+// RunOwner implements View.
+func (s *Set) RunOwner(key string) (m Member, self, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	m, ok = Rendezvous(runMembers(s.members), key)
 	return m, ok && m.ID == s.selfID, ok
 }
 

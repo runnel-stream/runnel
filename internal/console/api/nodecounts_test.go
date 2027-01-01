@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -84,6 +85,7 @@ type classesJSON struct {
 	OtherNodes   *int              `json:"otherNodes"`
 	NodesAsOf    *time.Time        `json:"nodesAsOf"`
 	NodesMessage string            `json:"nodesMessage"`
+	Coordinators json.RawMessage   `json:"coordinators"`
 	class        map[string]classJSON
 }
 
@@ -389,4 +391,26 @@ func TestNodeCountsHistoryPages(t *testing.T) {
 	require.Equal(t, ago(9*time.Minute), last.ended)
 	require.Len(t, side.queries, 2)
 	require.False(t, slices.ContainsFunc(nodes[:idleNodesPerQuery], func(n *nodeInfo) bool { return !n.ended.IsZero() }))
+}
+
+// The coordinators are there only with worker coordinators; what cannot be
+// read is said and leaves the rest.
+func TestNodeCountsCoordinators(t *testing.T) {
+	meta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Namespace: names.SystemNamespace, Name: name}
+	}
+	dep := &appsv1.Deployment{ObjectMeta: meta(names.CoordinatorName), Status: appsv1.DeploymentStatus{ReadyReplicas: 1}}
+	got := newCounts(t, class("gpu", gpuSel), dep).get()
+	require.Empty(t, got.Coordinators)
+	require.Empty(t, got.NodesMessage)
+
+	ds := &appsv1.DaemonSet{ObjectMeta: meta(names.WorkerCoordinatorName), Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 3, NumberReady: 2}}
+	got = newCounts(t, class("gpu", gpuSel), dep, ds).get()
+	require.JSONEq(t, `{"workers":2,"machines":3,"base":1}`, string(got.Coordinators))
+	require.Empty(t, got.NodesMessage)
+
+	got = newCounts(t, class("gpu", gpuSel), ds, machine("g1", time.Hour, gpuSel, oneGPU)).get()
+	require.Empty(t, got.Coordinators)
+	require.Contains(t, got.NodesMessage, "the coordinators cannot be read")
+	require.Equal(t, 1, got.class["gpu"].Nodes)
 }

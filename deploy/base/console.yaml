@@ -156,7 +156,9 @@ subjects:
 # limited by name), and the Events it emits on that Lease. And get of one
 # Secret by name, runnel-platform: the platform connector reads the
 # platform credential that `runnel install` writes there. No other Secret
-# of this namespace (its own token included), no list, no write.
+# of this namespace (its own token included), no list, no write. And get of
+# one DaemonSet by name, runnel-coordinator-worker (runnel install
+# --worker-node-selector), whose status GET /api/nodeclasses counts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -178,6 +180,10 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     resourceNames: [runnel-platform]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [daemonsets]
+    resourceNames: [runnel-coordinator-worker]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

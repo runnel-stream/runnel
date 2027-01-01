@@ -1176,7 +1176,8 @@ func TestConsoleRBAC(t *testing.T) {
 		}
 
 		// Leader election in its own namespace: its own Lease by name,
-		// create (which cannot be limited by name), and the Events on it.
+		// create (which cannot be limited by name), and the Events on it. Get
+		// of the platform Secret and of the worker coordinators' DaemonSet.
 		roles := named(objs, "Role", names.ConsoleName)
 		require.Len(t, roles, 1, dir)
 		require.Equal(t, names.SystemNamespace, roles[0].GetNamespace(), dir)
@@ -1184,8 +1185,10 @@ func TestConsoleRBAC(t *testing.T) {
 		system = append(system, grant("", []string{"events"}, []string{"create", "patch"})...)
 		system = append(system, grant("events.k8s.io", []string{"events"}, []string{"create", "patch"})...)
 		system = append(system, grant("", []string{"secrets"}, []string{"get"})...)
+		system = append(system, grant("apps", []string{"daemonsets"}, []string{"get"})...)
 		require.ElementsMatch(t, system, roleOf(t, objs, "Role", names.ConsoleName), dir)
-		require.Equal(t, map[string][]string{"leases": {names.ConsoleLeaderLease}, "secrets": {names.PlatformSecret}},
+		require.Equal(t, map[string][]string{"leases": {names.ConsoleLeaderLease}, "secrets": {names.PlatformSecret},
+			"daemonsets": {names.WorkerCoordinatorName}},
 			resourceNamesOf(t, objs, "Role", names.ConsoleName), dir)
 
 		require.ElementsMatch(t, []string{"ClusterRole/" + names.ConsoleName, "Role/" + names.ConsoleName, "Role/" + consoleRegistriesRole,

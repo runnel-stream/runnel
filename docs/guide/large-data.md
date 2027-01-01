@@ -20,7 +20,12 @@ stream, never from the upstream node), and it has three costs:
   stores about 2 TB.
 - **The coordinator's path.** All bytes pass through the coordinator
   replica that owns the run, and through the network between pods,
-  coordinator and bucket; across zones, that traffic is the main cost.
+  coordinator and bucket; across zones, that traffic is the main cost. By
+  default the coordinators run beside the operator and the console, so
+  those machines carry it. With `runnel install --worker-node-selector` it
+  stays on the machines that run pipelines, which is the better layout for
+  large data on a cluster with a separate pool for them
+  (`docs/guide/operations.md`, "Coordinators on the worker machines").
 - **Recovery.** A `replay` node that dies late regenerates everything
   before; an `atomic` node shows nothing downstream until it is done and
   restarts from the beginning.

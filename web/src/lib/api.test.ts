@@ -132,6 +132,32 @@ describe('a body that is not JSON', () => {
   })
 })
 
+describe('an error answer that is a page', () => {
+  it('shows the status and the page title, never the markup', async () => {
+    setBase('https://h/')
+    const page = '<!doctype html>\n<html lang="en"><head><title>Console not connected ·\n Runnel</title><style>:root { color: red }</style></head><body>x</body></html>'
+    mockFetch({ 'GET /api/a': { status: 503, body: page } })
+    const e = await request('GET', 'api/a').then(() => null, (x: unknown) => x as ApiError)
+    expect(e?.status).toBe(503)
+    expect(e?.message).toBe('HTTP 503: Console not connected · Runnel')
+    expect(e?.body).toBeUndefined()
+  })
+
+  it('shows the status alone for a page without a title', async () => {
+    setBase('https://h/')
+    mockFetch({ 'GET /api/a': { status: 502, body: '<html><body><h1>Bad Gateway</h1></body></html>' } })
+    const e = await request('GET', 'api/a').then(() => null, (x: unknown) => x as ApiError)
+    expect(e?.message).toBe('HTTP 502')
+  })
+
+  it('keeps a plain text error as it is', async () => {
+    setBase('https://h/')
+    mockFetch({ 'GET /api/a': { status: 500, body: 'a < b went wrong' } })
+    const e = await request('GET', 'api/a').then(() => null, (x: unknown) => x as ApiError)
+    expect(e?.message).toBe('a < b went wrong')
+  })
+})
+
 describe('requestText', () => {
   it('asks for text and answers the body as it is', async () => {
     setBase('https://h/c/acme/')
