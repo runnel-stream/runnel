@@ -17,15 +17,16 @@ import (
 	"runnel.stream/runnel/internal/wire"
 )
 
-// What the runs of these tests reserve, with a window of 1000 bytes (a quarter
-// more) and segments of 1024: a stream and its reader for pipeline(...); for
-// parNodes(...) also the parallel node's first replica and the sink's reader.
+// What the runs of these tests reserve, with a window of 1000 bytes
+// and segments of 1024: a stream and its reader for pipeline(...); for
+// parNodes(...) also the parallel node's first replica and the sink's reader;
+// and a connection for each node.
 const (
-	oneStream  = 1250 + 2*1024
-	oneReader  = 2*1024 + (outboxFrames+2)*deliveryChunk
-	oneRun     = oneStream + oneReader
-	oneReplica = oneReader + 1250 + 1024
-	oneParRun  = oneStream + oneReplica + oneReader
+	oneStream  = 1000 + 2*1024
+	oneReader  = 1024 + (queuedChunks+2)*deliveryChunk
+	oneRun     = oneStream + oneReader + 2*inboundBytes
+	oneReplica = oneReader + oneStream // without its connection
+	oneParRun  = oneStream + oneReplica + oneReader + 3*inboundBytes
 )
 
 // budgetEnv is an env of any number of runs (multiAuth) with room for
@@ -59,7 +60,8 @@ func checkAccount(t *testing.T, srv *Server) {
 		for _, n := range r.nodes {
 			if p := n.par; p != nil {
 				assert.Equal(t, max(p.workingLocked(), 1), 1+p.extra, "working replicas of %s", n.spec.ID)
-				want += int64(p.extra) * p.replicaBytes()
+				assert.Equal(t, max(p.connsLocked(), 1), 1+p.conns, "connections of %s", n.spec.ID)
+				want += int64(p.extra)*p.replicaBytes() + int64(p.conns)*inboundBytes
 			}
 		}
 		assert.Equal(t, want, r.room.bytes, "run %s", r.key.uid)
@@ -109,8 +111,8 @@ func TestRunBudget(t *testing.T) {
 	const mi = 1 << 20
 	require.Zero(t, RunBudget(0, 256*mi), "no limit, no budget")
 	stream, reader := Config{}.StreamBytes(), Config{}.ReaderBytes()
-	require.EqualValues(t, 36*mi, stream, "window 16 MiB, a quarter more, and two segments of 8 MiB")
-	require.EqualValues(t, 32*mi+mi/2, reader, "two segments and 66 chunks of 256 KiB")
+	require.EqualValues(t, 6*mi, stream, "window 3 MiB, and a segment of 1.5 MiB twice")
+	require.EqualValues(t, 9*mi+mi/2, reader, "a segment of 8 MiB and 6 chunks of 256 KiB")
 	// A tree of 10 nodes: 9 edges, each from an output of its own.
 	tree := RunTopology{}
 	for i := range 10 {
@@ -126,17 +128,17 @@ func TestRunBudget(t *testing.T) {
 		tree.Nodes = append(tree.Nodes, n)
 	}
 	wide := Config{}.reservation(tree)
-	require.EqualValues(t, 616*mi+mi/2, wide)
+	require.EqualValues(t, 144*mi+mi/2, wide)
 	for _, c := range []struct {
 		limit, cache, streams, pairs, trees int64
 	}{
-		{2048 * mi, 256 * mi, 34, 18, 2},
-		{1024 * mi, 256 * mi, 12, 6, 0},
-		{512 * mi, 64 * mi, 6, 3, 0},
-		{512 * mi, 256 * mi, 0, 0, 0},
+		{2048 * mi, 256 * mi, 209, 76, 8},
+		{1024 * mi, 256 * mi, 72, 26, 3},
+		{512 * mi, 64 * mi, 36, 13, 1},
+		{512 * mi, 256 * mi, 4, 1, 0},
 	} {
 		b := RunBudget(c.limit, c.cache)
-		require.Equal(t, []int64{c.streams, c.pairs, c.trees}, []int64{b / stream, b / (stream + reader), b / wide}, "limit %d MiB", c.limit/mi)
+		require.Equal(t, []int64{c.streams, c.pairs, c.trees}, []int64{b / stream, b / (stream + reader + 2*Config{}.SessionBytes()), b / wide}, "limit %d MiB", c.limit/mi)
 	}
 	require.EqualValues(t, 1, RunBudget(64*mi, 256*mi), "one run at a time, never unlimited")
 }
@@ -144,8 +146,9 @@ func TestRunBudget(t *testing.T) {
 func TestReservation(t *testing.T) {
 	c := Config{}.withDefaults()
 	const mi = 1 << 20
-	require.EqualValues(t, 36*mi+32*mi+mi/2, c.reservation(RunTopology{Nodes: pipeline(stream.ModeReplay)}))
-	require.EqualValues(t, 36*mi+(2*20+8)*mi+2*(32*mi+mi/2), c.reservation(RunTopology{Nodes: parNodes(64, 100, "a", "b")}),
+	require.EqualValues(t, 16*mi+mi/2, c.reservation(RunTopology{Nodes: pipeline(stream.ModeReplay)}))
+	require.EqualValues(t, 17*mi+mi/2, c.reservation(RunTopology{Nodes: pipeline(stream.ModeCheckpoint)}), "four checkpoint states more")
+	require.EqualValues(t, 6*mi+(2*3+3)*mi+2*(9*mi+mi/2)+3*mi/2, c.reservation(RunTopology{Nodes: parNodes(64, 100, "a", "b")}),
 		"a parallel node reserves one replica, whatever it declares")
 }
 
@@ -375,7 +378,7 @@ func TestRunThatNeverFitsHoldsNothingBack(t *testing.T) {
 	require.True(t, l.ask("b", "endless", 20))
 	require.False(t, l.ask("a", "90", 90))
 	require.True(t, l.ask("a", "5", 5))
-	require.True(t, l.grow(l.runs[runKey{"a", "5"}], 5, l.now))
+	require.True(t, l.grow(l.runs[runKey{"a", "5"}], 5, l.now, replicaCall))
 	require.True(t, l.ask("b", "more", 40), "above its share of 50: 90 claims nothing")
 	require.True(t, l.ask("a", "more", 30))
 }
@@ -430,12 +433,12 @@ func TestWaiterWithinItsShareIsGranted(t *testing.T) {
 	l := newLine(t, 10)
 	require.True(t, l.ask("b", "wide", 1))
 	wide := l.runs[runKey{"b", "wide"}]
-	require.True(t, l.grow(wide, 9, l.now))
+	require.True(t, l.grow(wide, 9, l.now, replicaCall))
 	require.False(t, l.ask("a", "large", 5))
 	for range 5 {
 		require.False(t, l.ask("a", "large", 5))
 		l.shrink(wide, 1)
-		require.False(t, l.grow(wide, 1, l.now), "above its share")
+		require.False(t, l.grow(wide, 1, l.now, replicaCall), "above its share")
 		require.False(t, l.ask("b", "small", 1), "above its share")
 	}
 	require.True(t, l.ask("a", "large", 5))
@@ -482,7 +485,7 @@ func TestLargeWaiterHoldsNoRoomItCannotUse(t *testing.T) {
 	require.True(t, l.ask("c", "endless", 1))
 	require.False(t, l.ask("a", "all", 12))
 	require.True(t, l.ask("b", "r", 6), "above its share of 4, and it fits")
-	require.True(t, l.grow(l.runs[runKey{"b", "r"}], 5, l.now))
+	require.True(t, l.grow(l.runs[runKey{"b", "r"}], 5, l.now, replicaCall))
 	require.False(t, l.ask("a", "all", 12))
 }
 
@@ -498,7 +501,7 @@ func TestOversizedRunHoldsNothingBack(t *testing.T) {
 	require.Contains(t, msg, "only when the coordinator is otherwise empty")
 	require.Contains(t, msg, "raise the coordinator's memory limit")
 	require.True(t, l.ask("b", "more", 5))
-	require.True(t, l.grow(l.runs[runKey{"b", "held"}], 2, l.now))
+	require.True(t, l.grow(l.runs[runKey{"b", "held"}], 2, l.now, replicaCall))
 	require.True(t, l.ask("a", "small", 2), "its own namespace's")
 	require.False(t, l.ask("c", "later", 1))
 	for _, k := range []runKey{{"b", "held"}, {"b", "more"}, {"a", "small"}} {
@@ -582,7 +585,7 @@ func TestFairShareAtRandom(t *testing.T) {
 					if k.ns == ns {
 						share, claimed := state(ns)
 						n, before := 1+rng.Int64N(5), l.reserved
-						decided(ns, n, l.grow(a, n, l.now), before, share, claimed)
+						decided(ns, n, l.grow(a, n, l.now, replicaCall), before, share, claimed)
 						break
 					}
 				}
@@ -657,22 +660,22 @@ func TestReplicasGiveWay(t *testing.T) {
 	require.True(t, l.ask("a", "r", 2))
 	require.True(t, l.ask("b", "r", 1))
 	wide := l.runs[runKey{"b", "r"}]
-	require.True(t, l.grow(wide, 6, l.now))
+	require.True(t, l.grow(wide, 6, l.now, replicaCall))
 	require.False(t, l.ask("a", "next", 3))
-	require.False(t, l.grow(wide, 1, l.now), "above its share")
+	require.False(t, l.grow(wide, 1, l.now, replicaCall), "above its share")
 	l.shrink(wide, 2)
 	require.True(t, l.ask("a", "next", 3))
 
 	require.False(t, l.ask("a", "third", 1))
 	l.shrink(wide, 2)
-	require.True(t, l.grow(wide, 1, l.now), "within its share")
+	require.True(t, l.grow(wide, 1, l.now, replicaCall), "within its share")
 	require.False(t, l.ask("b", "second", 5))
-	require.True(t, l.grow(wide, 1, l.now), "a run of its own does not hold it back")
+	require.True(t, l.grow(wide, 1, l.now, replicaCall), "a run of its own does not hold it back")
 
 	l.leave("b", "r")
 	l.close(wide)
 	l.shrink(wide, 1)
-	require.False(t, l.grow(wide, 1, l.now), "the run left memory")
+	require.False(t, l.grow(wide, 1, l.now, replicaCall), "the run left memory")
 	require.EqualValues(t, 5, l.reserved)
 }
 
@@ -781,7 +784,8 @@ func TestReportOfARunThatMayNotStay(t *testing.T) {
 }
 
 // TestBrokenNodeGivesBackItsReplicas: the leases of replicas that are gone
-// lapse on a broken node too, and their memory is given back.
+// lapse on a broken node too, and their memory, which was kept for them with
+// their connections', is given back.
 func TestBrokenNodeGivesBackItsReplicas(t *testing.T) {
 	clk := newFakeClock()
 	e := parBudgetEnv(t, 3, withClock(clk), func(c *Config) { c.BatchLeaseGrace = 30 * time.Second })
@@ -792,7 +796,7 @@ func TestBrokenNodeGivesBackItsReplicas(t *testing.T) {
 		r.close()
 	}
 	e.eventually(func() bool { return len(e.parStatus().Parallel.Connected) == 0 }, "sessions ended")
-	e.requireAccount(oneParRun+2*oneReplica, 0)
+	e.requireAccount(oneParRun+2*(oneReplica+inboundBytes), 0)
 	r := e.srv.lookupRun(testNS, testRun)
 	p := r.nodes[parNode].par
 	r.mu.Lock()
@@ -818,11 +822,12 @@ func TestMemoryIsGivenBackAfterTheSessions(t *testing.T) {
 	e.requireAccount(0, 0)
 }
 
-// parBudgetEnv has one run of a parallel node with room for working replicas.
+// parBudgetEnv has one run of a parallel node with room for working replicas,
+// connected.
 func parBudgetEnv(t *testing.T, working int64, tune ...func(*Config)) *testEnv {
 	return parEnv(t, parNodes(8, 100), append([]func(*Config){func(c *Config) {
 		c.ProducerWindow = 1000
-		c.RunBudget = oneParRun + (working-1)*oneReplica
+		c.RunBudget = oneParRun + (working-1)*(oneReplica+inboundBytes)
 	}}, tune...)...)
 }
 
@@ -830,7 +835,7 @@ func parBudgetEnv(t *testing.T, working int64, tune ...func(*Config)) *testEnv {
 // others wait, get theirs as batches end, and the node completes. At the end
 // only what the run reserved when it was loaded is left.
 func TestReplicasWaitForRoom(t *testing.T) {
-	e := parBudgetEnv(t, 2)
+	e := parBudgetEnv(t, 2, func(c *Config) { c.RunBudget += 2 * inboundBytes })
 	source(t, e, payload(800, 1), true)
 	reps := make([]*replicaClient, 4)
 	batches := make([]*wire.Batch, 4)
@@ -843,16 +848,39 @@ func TestReplicasWaitForRoom(t *testing.T) {
 		reps[i].ready()
 		reps[i].expectNothing()
 	}
-	e.requireAccount(oneParRun+oneReplica, 0)
+	const connected = oneParRun + 3*inboundBytes
+	e.requireAccount(connected+oneReplica, 0)
 	// Each batch that ends lets one waiting replica work.
 	reps[0].run(batches[0])
 	batches[2] = reps[2].expectBatch()
 	reps[1].run(batches[1])
 	batches[3] = reps[3].expectBatch()
-	e.requireAccount(oneParRun+oneReplica, 0)
+	e.requireAccount(connected+oneReplica, 0)
 	reps[2].run(batches[2])
 	reps[3].run(batches[3])
-	e.eventually(func() bool { r, _ := e.account(); return r == oneParRun }, "given back")
+	e.eventually(func() bool { r, _ := e.account(); return r == connected }, "given back")
+}
+
+// TestReplicaConnectionsAreCounted: every connected replica has its frame
+// reserved, working or not; one without room for it is told to try again, and
+// gets in when another has left.
+func TestReplicaConnectionsAreCounted(t *testing.T) {
+	e := parBudgetEnv(t, 1, func(c *Config) { c.RunBudget += inboundBytes + 10 })
+	source(t, e, payload(800, 1), false)
+	a := dialReplica(t, e, 0, 1)
+	e.requireAccount(oneParRun, 0)
+	dialReplica(t, e, 1, 1)
+	e.requireAccount(oneParRun+inboundBytes, 0)
+	dialReplica(t, e, 1, 1) // in place of its own
+	e.requireAccount(oneParRun+inboundBytes, 0)
+	c := dial(t, e.addr)
+	c.send(&wire.Hello{Token: rtok(2, 1)})
+	require.Contains(t, c.expectError(wire.KindNoRoom).Message, WaitingForRoom)
+	a.close()
+	e.requireAccount(oneParRun, 0)
+	dialReplica(t, e, 2, 1)
+	e.requireAccount(oneParRun+inboundBytes, 0)
+	checkAccount(t, e.srv)
 }
 
 // TestClaimWithoutRoom: after a take-over the replicas that hold batches
@@ -863,7 +891,7 @@ func TestClaimWithoutRoom(t *testing.T) {
 	source(t, e, payload(800, 1), true)
 	a, b := dialReplica(t, e, 0, 1), dialReplica(t, e, 1, 1)
 	ba, bb := a.take(), b.take()
-	e.cfg.RunBudget = oneParRun
+	e.cfg.RunBudget = oneParRun + inboundBytes
 	e.restart()
 	claim := func(slot int, h *wire.Batch) *replicaClient {
 		r := dialReplica(t, e, slot, 1)
@@ -876,6 +904,107 @@ func TestClaimWithoutRoom(t *testing.T) {
 	a.run(ba)
 	e.eventually(func() bool { r, _ := e.account(); return r == oneParRun }, "given back")
 	require.Equal(t, bb.Start, claim(1, bb).expectBatch().Start)
+}
+
+// again is slot's HELLO after it lost its connection; nil when it is refused.
+func again(t *testing.T, e *testEnv, slot int) *replicaClient {
+	t.Helper()
+	r := &replicaClient{testClient: dial(t, e.addr), tok: rtok(slot, 1), ports: []string{"output"}}
+	r.send(&wire.Hello{Token: r.tok, Reconnect: true})
+	switch m := r.recv().(type) {
+	case *wire.HelloAck:
+		return r
+	case *wire.ErrorMsg:
+		require.Equal(t, wire.KindNoRoom, m.Kind)
+	}
+	return nil
+}
+
+func (r *replicaClient) claimHeld(h *wire.Batch) {
+	r.seq = h.Seq
+	r.send(&wire.Ready{Seq: h.Seq, Held: &wire.Held{Start: h.Start, End: h.End, Seq: h.Seq, InputReceived: h.InputFrom}})
+}
+
+// TestReplicaKeepsItsConnection: one that lost its connection in the middle of a
+// batch finds room again, whoever asked meanwhile.
+func TestReplicaKeepsItsConnection(t *testing.T) {
+	for _, others := range []int{0, 1} { // connected beside it, with no room for more
+		t.Run(fmt.Sprint(others), func(t *testing.T) {
+			e := parBudgetEnv(t, 1, func(c *Config) { c.RunBudget += int64(others) * inboundBytes })
+			source(t, e, payload(800, 1), true)
+			a := dialReplica(t, e, 0, 1)
+			b := a.take()
+			for i := range others {
+				dialReplica(t, e, 1+i, 1)
+			}
+			a.close()
+			e.eventually(func() bool { return len(e.parStatus().Parallel.Connected) == others }, "its session ended")
+			require.Nil(t, again(t, e, 5), "no room but for the one that works")
+			checkAccount(t, e.srv)
+			a = again(t, e, 0)
+			require.NotNil(t, a)
+			a.claimHeld(b)
+			require.Equal(t, b.Start, a.expectBatch().Start)
+			a.run(b)
+			a.close()
+			e.requireAccount(oneParRun+int64(max(others-1, 0))*inboundBytes, 0)
+			require.NotNil(t, again(t, e, 5), "the batch is done")
+			checkAccount(t, e.srv)
+		})
+	}
+}
+
+// TestTakeoverPrefersWhoHoldsABatch: after a take-over with room for one
+// replica the idle ones connect first; the one that holds a batch gets the
+// place of one of them, and neither its batch nor the memory for it goes to
+// another.
+func TestTakeoverPrefersWhoHoldsABatch(t *testing.T) {
+	e := parBudgetEnv(t, 1)
+	source(t, e, payload(800, 1), true)
+	holder := dialReplica(t, e, 0, 1)
+	b := holder.take()
+	e.restart()
+	idle := again(t, e, 1)
+	require.NotNil(t, idle)
+	idle.ready()
+	idle.expectNothing()
+	holder = again(t, e, 0)
+	require.NotNil(t, holder)
+	idle.expectError(wire.KindNoRoom)
+	require.Nil(t, again(t, e, 1), "it is known to hold nothing")
+	checkAccount(t, e.srv)
+	holder.claimHeld(b)
+	require.Equal(t, b.Start, holder.expectBatch().Start)
+	holder.run(b)
+	checkAccount(t, e.srv)
+}
+
+// TestTakeoverKeepsRoomForTheBatch: with room for two connections but one
+// working replica, the idle one that comes first is handed no new batch while
+// another may come back to its own, and is once that one has its room or the
+// hold-back is over.
+func TestTakeoverKeepsRoomForTheBatch(t *testing.T) {
+	clk := newFakeClock()
+	e := parBudgetEnv(t, 1, withClock(clk), func(c *Config) { c.RunBudget += inboundBytes; c.BatchLeaseGrace = 30 * time.Second })
+	source(t, e, payload(800, 1), true)
+	b := dialReplica(t, e, 0, 1).take()
+	e.restart()
+	idle := again(t, e, 1)
+	idle.ready()
+	idle.expectNothing()
+	holder := again(t, e, 0)
+	require.NotNil(t, holder)
+	holder.claimHeld(b)
+	require.Equal(t, b.Start, holder.expectBatch().Start)
+	holder.run(b)
+	idle.expectBatch()
+
+	e.restart() // idle now holds one, and does not come back
+	holder = again(t, e, 0)
+	holder.ready()
+	holder.expectNothing()
+	clk.Advance(31 * time.Second)
+	holder.expectBatch()
 }
 
 // TestWaitingRunForgotten: a waiting run that is released or moves away

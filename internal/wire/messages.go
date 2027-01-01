@@ -313,6 +313,9 @@ func ExtName(name string) string {
 // fixedLen is the payload length of Window, Ack and EOS.
 const fixedLen = 1 + 8
 
+// DataHeaderLen is what a DATA payload holds before the stream's bytes.
+const DataHeaderLen = fixedLen
+
 // Encode serialises msg into a frame, choosing the frame type from the Go
 // type. msg may be a pointer to or a value of any message type. It returns
 // ErrTooLarge if the payload would exceed MaxPayload.

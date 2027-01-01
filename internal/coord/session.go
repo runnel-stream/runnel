@@ -2,8 +2,10 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -22,6 +24,10 @@ const lostLogPhrase = "answered with a final loss"
 const (
 	// outboxFrames bounds the ordered frames queued for a peer.
 	outboxFrames = 64
+	// queuedChunks bounds the input DATA among them: what the shim's credit
+	// and the connection's own buffers leave to be gained is one chunk ready
+	// while another is written.
+	queuedChunks = 4
 	// finalTimeout bounds writing a closing ERROR and draining the peer's
 	// frames afterwards, so the peer reads the ERROR before the close.
 	finalTimeout = 500 * time.Millisecond
@@ -630,6 +636,7 @@ type session struct {
 	hctx context.Context
 
 	out      chan wire.Frame // ordered frames
+	chunks   chan struct{}   // one token per input DATA queued or being read
 	ctlMu    sync.Mutex
 	ctl      map[ctlKey]wire.Frame // newest ACK/WINDOW per port, not yet written
 	ctlOrder []ctlKey
@@ -687,7 +694,7 @@ func newSession(srv *Server, r *runState, n *nodeState, id Identity, conn net.Co
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &session{
 		srv: srv, run: r, node: n, id: id, conn: conn, ctx: ctx, cancel: cancel,
-		out: make(chan wire.Frame, outboxFrames), ctl: map[ctlKey]wire.Frame{},
+		out: make(chan wire.Frame, outboxFrames), chunks: make(chan struct{}, queuedChunks), ctl: map[ctlKey]wire.Frame{},
 		ctlWake: make(chan struct{}, 1), closing: make(chan struct{}),
 		trace: newSessionTrace(r, n, id),
 	}
@@ -719,22 +726,30 @@ func (s *session) serve(h *wire.Hello) {
 		s.srv.hist.attemptStarted(s.histKey())
 	}
 	for {
-		f, err := wire.ReadFrame(s.conn)
+		f, skipped, err := wire.ReadFrameFunc(s.conn, frameLimit)
+		if errors.Is(err, wire.ErrTooLarge) {
+			s.abort(tooLarge(f.Type, err))
+		}
 		if err != nil {
+			s.drain()
 			s.fail(nil)
 			break
+		}
+		if emsg := tooMany(f); emsg != nil {
+			s.abort(emsg)
+			continue
 		}
 		s.dispatchMu.Lock()
 		if s.isClosing() {
 			s.dispatchMu.Unlock()
-			continue // drain until the peer closes or finalTimeout passes
+			continue // fail has ended the reads
 		}
 		var emsg *wire.ErrorMsg
 		switch f.Type {
 		case wire.TStats: // in any state, of any session
 			emsg = s.onStats(f)
 		case wire.TLog, wire.TSample: // likewise
-			s.onHistory(f)
+			s.onHistory(f, skipped)
 		default:
 			emsg = dispatch(f)
 		}
@@ -754,6 +769,7 @@ func (s *session) serve(h *wire.Hello) {
 	}
 	s.endPressure()
 	s.flushOutputs()
+	defer func() { go s.run.settleEnded(s.node) }()
 	s.run.mu.Lock()
 	if s.node.sess == s {
 		s.node.sess, s.node.ended = nil, true
@@ -828,6 +844,119 @@ func (s *session) fail(msg *wire.ErrorMsg) {
 		return
 	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(finalTimeout))
+	// The reader lets go of a frame that has arrived in part, and drains.
+	_ = s.conn.SetReadDeadline(time.Now())
+}
+
+// inboundBytes is the most one connection holds of the frame being read, with
+// what is decoded from it: the largest LOG or SAMPLE, which is not decoded
+// here, or a DATA or STATS frame. A CHECKPOINT with its state decoded takes
+// more; the state is counted with the others of its node (checkpointCopies).
+const inboundBytes = 512 << 10
+
+// frameLimit is the largest frame of type t a session takes. Each is above
+// what a shim of any release sends:
+//
+//   - DATA has at most 256 KiB of a stream.
+//   - A CHECKPOINT has a state of at most MaxStateBytes as it arrives, and a
+//     number for every port.
+//   - ERROR and BATCH_FAILED quote the program, without a bound; what is beyond
+//     the limit is cut off, as they are kept much shorter.
+//   - LOG and SAMPLE beyond the limit are dropped and counted (onHistory).
+//   - The others have a few numbers, and one for every port.
+func frameLimit(t wire.Type) wire.Limit {
+	switch t {
+	case wire.TData:
+		return wire.Limit{Max: deliveryChunk + wire.DataHeaderLen}
+	case wire.TCheckpoint:
+		return wire.Limit{Max: stream.MaxStateBytes + 64<<10}
+	case wire.TError, wire.TBatchFailed:
+		return wire.Limit{Max: 64 << 10, Clip: 32 << 10}
+	case wire.TLog, wire.TSample:
+		return wire.Limit{Max: maxHistoryFrame, Skip: true}
+	case wire.TStats:
+		return wire.Limit{Max: maxStatsBytes}
+	}
+	return wire.Limit{Max: 64 << 10}
+}
+
+// tooLarge is the ERROR for a frame of type t that exceeds its limit.
+func tooLarge(t wire.Type, err error) *wire.ErrorMsg {
+	if t == wire.TCheckpoint {
+		return errMsg(wire.KindBadControl, "checkpoint: %v", err)
+	}
+	return errMsg(wire.KindProtocol, "frame of type %d: %v", t, err)
+}
+
+// maxMembers bounds the structural commas of a frame, and so the elements and members it
+// decodes to, each of which takes more memory than the few bytes it is sent as:
+// 64 KiB of them would take more than inboundBytes. The most a shim sends:
+//
+//   - STATS 771: 257 metrics (256 names and the count of those dropped) of 3
+//     members, and the bytes replayed;
+//   - READY 259: a number for each of 255 ports, and 5 members of Held;
+//   - CHECKPOINT 254 in out, the only part that counts when there are more in
+//     all, which its state may have;
+//   - COMMIT 255;
+//   - any other, a few.
+const maxMembers = 1024
+
+// commas counts the commas of every value decoded into it.
+type commas int
+
+func (c *commas) UnmarshalJSON(p []byte) error {
+	*c += commas(structuralCommas(p))
+	return nil
+}
+
+// structuralCommas counts the commas of the JSON p outside its strings.
+func structuralCommas(p []byte) (n int) {
+	inside := false
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; {
+		case c == '"':
+			inside = !inside
+		case inside && c == '\\':
+			i++ // what it escapes
+		case !inside && c == ',':
+			n++
+		}
+	}
+	return n
+}
+
+// tooMany refuses a frame of more than maxMembers. The state of a CHECKPOINT,
+// which is kept as it is, does not count; nor do the frames that are not decoded
+// here, or are one message.
+func tooMany(f wire.Frame) *wire.ErrorMsg {
+	switch f.Type {
+	case wire.TData, wire.TLog, wire.TSample, wire.TError, wire.TBatchFailed:
+		return nil
+	}
+	n, kind := structuralCommas(f.Payload), wire.KindProtocol
+	if n > maxMembers && f.Type == wire.TCheckpoint {
+		var ck struct {
+			Out commas `json:"out"`
+		}
+		if err := json.Unmarshal(f.Payload, &ck); err != nil {
+			return errMsg(wire.KindProtocol, "%v", err)
+		}
+		n, kind = int(ck.Out), wire.KindBadControl
+	}
+	if n <= maxMembers {
+		return nil
+	}
+	return errMsg(kind, "frame of type %d with %d members; at most %d", f.Type, n, maxMembers)
+}
+
+// drain reads and drops what the peer still sends once the session is closing
+// with an ERROR, so that the peer gets it, until the peer closes or the time
+// for both is over.
+func (s *session) drain() {
+	if s.isClosing() && s.final != nil {
+		_ = s.conn.SetReadDeadline(time.Now().Add(2 * finalTimeout))
+		_, _ = io.Copy(io.Discard, s.conn)
+	}
 }
 
 // abort records msg as the attempt's last error and closes the session
@@ -943,6 +1072,9 @@ func (s *session) write(f wire.Frame) bool {
 	if err := wire.WriteFrame(s.conn, f); err != nil {
 		s.fail(nil)
 		return false
+	}
+	if f.Type == wire.TData {
+		<-s.chunks
 	}
 	return true
 }

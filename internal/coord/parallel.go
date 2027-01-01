@@ -111,7 +111,11 @@ type parallelNode struct {
 	// extra is how many working replicas beyond the first the node has
 	// reserved memory for (budget.go); noRoom: a replica waits for memory,
 	// so loop looks again after roomRetry; noRoomLogged: that was logged.
-	extra                int
+	extra int
+	conns int // connections beyond the first with memory reserved
+	// empty are the attempts whose last READY held no batch, until they are
+	// handed one.
+	empty                map[slotAttempt]bool
 	noRoom, noRoomLogged bool
 	// flushers are the running flushers by the execution whose parts they
 	// write; clean waits for them before deleting that execution's parts.
@@ -287,7 +291,7 @@ func newParallel(r *runState, n *nodeState) *parallelNode {
 		r: r, n: n, spec: *n.spec.Parallel,
 		key:  batch.Key{Prefix: r.srv.cfg.Prefix, Namespace: r.key.ns, RunUID: r.key.uid, Node: n.spec.ID},
 		wake: make(chan struct{}, 1), byStart: map[uint64]*cut{}, leases: map[*lease]struct{}{},
-		sessions: map[int]*session{}, attempts: map[int]int{}, seqs: map[slotAttempt]seqUse{},
+		sessions: map[int]*session{}, attempts: map[int]int{}, seqs: map[slotAttempt]seqUse{}, empty: map[slotAttempt]bool{},
 		starving: map[*execution]struct{}{}, charges: map[slotAttempt]chan struct{}{}, recs: map[batch.Execution]*failRec{},
 		recsByPod: map[slotAttempt]*podRecs{}, forgotten: map[batch.Execution]struct{}{}, flushers: map[execKey]map[*execution]struct{}{}, cleanWake: make(chan struct{}, 1),
 	}
@@ -651,6 +655,17 @@ func (s *session) helloParallelLocked(h *wire.Hello) *wire.ErrorMsg {
 		return emsg
 	}
 	old := p.sessions[slot]
+	var put *session // out, in favour of s
+	if now := s.srv.cfg.Segment.Now(); old == nil && !p.reserveConnLocked(slot, now) {
+		if h.Reconnect {
+			put = p.yieldConnLocked(slotAttempt{slot, a}, now)
+		}
+		if put == nil {
+			r.mu.Unlock()
+			return noConnRoom(n)
+		}
+	}
+	p.sessions[slot] = s // before its leases are freed: its connection is kept
 	if a > cur {
 		for l := range p.leases {
 			if l.e.Slot == slot && l.e.Attempt < a {
@@ -663,11 +678,13 @@ func (s *session) helloParallelLocked(h *wire.Hello) *wire.ErrorMsg {
 	}
 	p.attempts[slot] = a
 	n.attempt = max(n.attempt, a)
-	p.sessions[slot] = s
 	done := p.done
 	s.rep.finished = done
 	r.mu.Unlock()
 	p.kick() // freed leases go to waiting replicas without waiting for old
+	if put != nil {
+		put.quiesce(noConnRoom(n))
+	}
 	if old != nil {
 		if a > cur {
 			old.quiesce(errMsg(wire.KindSuperseded, "superseded by attempt %d of slot %d", a, slot))
@@ -693,6 +710,10 @@ func (s *session) helloParallelLocked(h *wire.Hello) *wire.ErrorMsg {
 	s.wg.Add(1)
 	go s.replicaLoop()
 	return nil
+}
+
+func noConnRoom(n *nodeState) *wire.ErrorMsg {
+	return errMsg(wire.KindNoRoom, "%s: one more replica of node %s cannot connect yet", WaitingForRoom, n.spec.ID)
 }
 
 // enqueueMsg encodes msg and queues it in order.
@@ -731,6 +752,7 @@ func (s *session) parallelEnded() {
 		}
 	}
 	s.rep.lease, s.rep.ex, s.rep.start = nil, nil, nil
+	p.settleConnsLocked()
 	p.kick()
 }
 
@@ -770,6 +792,7 @@ func (p *parallelNode) freeLocked(l *lease) {
 		l.c.lease = nil
 	}
 	p.settleLocked()
+	p.settleConnsLocked()
 }
 
 // statusLocked is the node's status. The caller holds runState.mu.

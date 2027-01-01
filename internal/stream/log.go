@@ -1,7 +1,6 @@
 package stream
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -105,6 +104,27 @@ type Options struct {
 	// SealNewest at the Point… constants, holding the write token and not
 	// the Log's lock.
 	SuccessorHook func(k Key, point string)
+	// ReserveAhead, if set, is asked before a segment of n bytes is fetched
+	// ahead for a Reader; with ok false it is not. fetched is called once the
+	// fetch is over, if it is made, and release once,
+	// when that memory is free again, or the Reader has moved on to the
+	// segment. back may be called at any time, on a goroutine of its own, to
+	// have the Reader let go of it. The three are called with
+	// the Log's lock held and must not block or call the Log.
+	ReserveAhead func(n int64, back func()) (fetched, release func(), ok bool)
+}
+
+// Sizes bound the memory of a Log's writer side (SetSizes).
+type Sizes struct {
+	// Segment is how many buffered bytes are written at once, as one
+	// segment; at most Options.SegmentBytes, which 0 stands for.
+	Segment int
+	// Buffer is the most the append buffer's array takes, for a caller that
+	// never has more bytes than that buffered. 0: as append grows it. A
+	// positive Buffer also has the Log drop its newest segment before it
+	// copies the next one to write, so that it holds one of them at a time;
+	// readers then depend on the cache for it.
+	Buffer int
 }
 
 func (o Options) withDefaults() Options {
@@ -202,6 +222,9 @@ type Log struct {
 	sealEpoch    int  // the epoch a pending seal seals, whose successor key it claims
 	sealRunning  bool // a Seal holds the token
 
+	sizes    Sizes     // see SetSizes; Segment is always set
+	writing  int       // size of the copy the running flush writes
+	planned  piece     // the newest piece a flush has tried to write
 	buf      []byte    // bytes [durable, durable+len(buf))
 	firstAt  time.Time // when buf's oldest byte was appended
 	flushing bool
@@ -268,6 +291,7 @@ func Open(ctx context.Context, s objstore.Store, prefix string, k Key, mode Mode
 	l.released = RecoveredRelease(mode, l.sealed, l.durable, nil, k.Port)
 	l.refreshedAt = l.opts.Now()
 	l.cache = l.opts.Cache
+	l.sizes.Segment = l.opts.SegmentBytes
 	l.shared = &logReader{l: l}
 	l.readers = map[*logReader]struct{}{l.shared: {}}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
@@ -282,7 +306,8 @@ func (l *Log) Close() error {
 	l.mu.Lock()
 	l.closing = true
 	for r := range l.readers {
-		r.held, r.next = nil, nil
+		r.held = nil
+		r.dropNextLocked()
 	}
 	l.mu.Unlock()
 	l.cancel()
@@ -606,14 +631,93 @@ func (l *Log) Append(offset uint64, p []byte) error {
 	case l.flushing && next == l.snapEnd:
 		l.tailAt = now
 	}
-	l.buf = append(l.buf, p[next-offset:]...)
-	if len(l.buf) >= l.opts.SegmentBytes {
+	l.buf = AppendWithin(l.buf, p[next-offset:], l.sizes.Buffer)
+	if len(l.buf) >= l.sizes.Segment {
 		select {
 		case l.kick <- struct{}{}:
 		default:
 		}
 	}
 	return nil
+}
+
+// minBuffer is the smallest array AppendWithin makes.
+const minBuffer = 64 << 10
+
+// AppendWithin is append(buf, p...) that grows buf's array by doubling and
+// never beyond limit bytes, unless the content itself is larger; with limit 0
+// it is append.
+func AppendWithin(buf, p []byte, limit int) []byte {
+	need := len(buf) + len(p)
+	if limit <= 0 || need <= cap(buf) {
+		return append(buf, p...)
+	}
+	grown := make([]byte, len(buf), max(min(max(2*cap(buf), minBuffer), limit), need))
+	copy(grown, buf)
+	return append(grown, p...)
+}
+
+// SetSizes changes what the Log's writer side may hold from now on. What it
+// holds already may be more until the bytes buffered are durable: see Within.
+func (l *Log) SetSizes(z Sizes) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if z.Segment <= 0 || z.Segment > l.opts.SegmentBytes {
+		z.Segment = l.opts.SegmentBytes
+	}
+	if z == l.sizes {
+		return
+	}
+	l.sizes = z
+	l.fitLocked()
+	if len(l.buf) >= z.Segment {
+		select {
+		case l.kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// fitLocked lets go of what is larger than the sizes and not needed.
+func (l *Log) fitLocked() {
+	z := l.sizes
+	if z.Buffer <= 0 {
+		return
+	}
+	if cap(l.buf) > z.Buffer && len(l.buf) <= z.Buffer {
+		l.buf = append(make([]byte, 0, len(l.buf)), l.buf...)
+	}
+	if l.newest != nil && len(l.newest.data) > z.Segment {
+		l.newest = nil
+	}
+}
+
+// piece is the content of one segment object: n bytes at start, of epoch.
+type piece struct {
+	epoch int
+	start uint64
+	n     int
+}
+
+// plannedLocked is the size the next object must have because a flush has
+// tried to write it already, 0 if none has. A PUT that failed may have landed,
+// its reply lost, so its key gets those bytes or none, whatever the sizes and
+// the buffer have become since: other bytes would meet the stored object and
+// fence the Log.
+func (l *Log) plannedLocked() int {
+	if p := l.planned; p.n > 0 && p.epoch == l.epoch && p.start == l.durable && p.n <= len(l.buf) {
+		return p.n
+	}
+	return 0
+}
+
+// Within reports whether the writer side holds no more than z: an append
+// buffer of z.Buffer bytes and one segment of z.Segment.
+func (l *Log) Within(z Sizes) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return cap(l.buf) <= z.Buffer && max(l.writing, l.plannedLocked()) <= z.Segment &&
+		(l.newest == nil || len(l.newest.data) <= z.Segment)
 }
 
 // Next is the next offset Append accepts.
@@ -1182,7 +1286,7 @@ func (l *Log) flusher() {
 		l.maybeRefresh()
 		l.mu.Lock()
 		aged := len(l.buf) > 0 && l.opts.Now().Sub(l.firstAt) >= l.opts.SegmentAge
-		full := len(l.buf) >= l.opts.SegmentBytes
+		full := len(l.buf) >= l.sizes.Segment
 		idle := l.fenced || (!aged && !full)
 		l.mu.Unlock()
 		if idle {
@@ -1198,8 +1302,9 @@ func (l *Log) flusher() {
 	}
 }
 
-// flushHeld writes buffered bytes as segments of at most SegmentBytes; with
-// all false only whole segments are written. The caller holds the token.
+// flushHeld writes buffered bytes as segments of at most Sizes.Segment; with
+// all false only whole segments are written. A piece an earlier flush failed to
+// write comes first, unchanged (plannedLocked). The caller holds the token.
 func (l *Log) flushHeld(ctx context.Context, all bool) error {
 	l.mu.Lock()
 	if l.fenced {
@@ -1209,7 +1314,7 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 	}
 	n := len(l.buf)
 	if !all {
-		n -= n % l.opts.SegmentBytes
+		n -= (n - l.plannedLocked()) % l.sizes.Segment
 	}
 	if n == 0 {
 		l.mu.Unlock()
@@ -1224,6 +1329,7 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 	l.mu.Unlock()
 	defer func() {
 		l.mu.Lock()
+		l.writing = 0
 		l.flushing, l.tailAt = false, time.Time{}
 		l.mu.Unlock()
 	}()
@@ -1233,7 +1339,16 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 		// modifies. A PUT that read the buffer itself would pin its array
 		// while appends grow a second one, up to the window's size each.
 		l.mu.Lock()
-		data := bytes.Clone(l.buf[:min(l.opts.SegmentBytes, n-off)])
+		if l.sizes.Buffer > 0 {
+			l.newest = nil
+		}
+		l.writing = l.plannedLocked()
+		if l.writing == 0 {
+			l.writing = min(l.sizes.Segment, n-off)
+			l.planned = piece{epoch, l.durable, l.writing}
+		}
+		data := make([]byte, l.writing)
+		copy(data, l.buf)
 		l.mu.Unlock()
 		segStart := start + uint64(off)
 		key := SegmentKey(l.prefix, l.key, epoch, segStart)
@@ -1252,6 +1367,7 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 		l.cache.Add(key, data)
 		l.crcs[key] = crc
 		l.durable += m
+		l.writing = 0
 		// The rest moves to the front of the same array, for the next
 		// appends to fill it again.
 		l.buf = l.buf[:copy(l.buf, l.buf[m:])]
@@ -1261,6 +1377,7 @@ func (l *Log) flushHeld(ctx context.Context, all bool) error {
 		case l.durable == l.snapEnd:
 			l.firstAt = l.tailAt
 		}
+		l.fitLocked()
 		if l.mode == ModeReplay {
 			l.advanceReleasedLocked(l.durable)
 		}

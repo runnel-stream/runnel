@@ -133,7 +133,7 @@ func ReadFrameLimit(r io.Reader, max int) (Frame, error) {
 	}
 	n := binary.BigEndian.Uint32(hdr[1:])
 	if int64(n) > int64(max) {
-		return Frame{}, fmt.Errorf("%w: header announces %d bytes, limit %d", ErrTooLarge, n, max)
+		return Frame{}, tooLarge(int64(n), max)
 	}
 	var payload []byte
 	for len(payload) < int(n) {
@@ -153,6 +153,117 @@ func ReadFrameLimit(r io.Reader, max int) (Frame, error) {
 		return Frame{}, ErrChecksum
 	}
 	return Frame{Type: Type(hdr[0]), Payload: payload}, nil
+}
+
+// Limit is how much of one type of frame ReadFrameFunc keeps in memory. A
+// larger frame, up to MaxPayload, is refused with ErrTooLarge before its payload
+// is read, unless one of the others is set.
+type Limit struct {
+	Max int
+	// Skip: a larger payload is read and dropped.
+	Skip bool
+	// Clip, if positive: a larger payload, which is JSON, is kept with every
+	// string cut to about Clip bytes as encoded, and refused if it is larger
+	// than Max even so.
+	Clip int
+}
+
+// ReadFrameFunc reads and verifies one frame from r as ReadFrameLimit does, but
+// with a limit for each type, and never holds more of a payload than that: the
+// buffer has the announced size from the start. skipped is the length of a
+// payload that was dropped; the frame then has none. With ErrTooLarge the frame
+// has its type.
+func ReadFrameFunc(r io.Reader, limit func(Type) Limit) (f Frame, skipped int, err error) {
+	var hdr [headerLen]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return Frame{}, 0, err
+	}
+	f.Type = Type(hdr[0])
+	n, crc, lim := int64(binary.BigEndian.Uint32(hdr[1:])), CRC32C(hdr[:]), limit(f.Type)
+	switch {
+	case n == 0:
+	case n <= int64(min(lim.Max, MaxPayload)):
+		f.Payload = make([]byte, n)
+		if _, err := io.ReadFull(r, f.Payload); err != nil {
+			return Frame{}, 0, unexpected(err)
+		}
+		crc = CRC32CUpdate(crc, f.Payload)
+	case n <= MaxPayload && (lim.Skip || lim.Clip > 0):
+		c := clipper{max: lim.Clip}
+		chunk := make([]byte, min(n, readChunk))
+		for left := n; left > 0; left -= int64(len(chunk)) {
+			chunk = chunk[:min(left, readChunk)]
+			if _, err := io.ReadFull(r, chunk); err != nil {
+				return Frame{}, 0, unexpected(err)
+			}
+			crc = CRC32CUpdate(crc, chunk)
+			if lim.Skip {
+				continue
+			}
+			if c.add(chunk); len(c.out) > lim.Max {
+				return Frame{Type: f.Type}, 0, tooLarge(n, lim.Max)
+			}
+		}
+		if f.Payload = c.out; lim.Skip {
+			skipped = int(n)
+		}
+	default:
+		return f, 0, tooLarge(n, lim.Max)
+	}
+	var trailer [trailerLen]byte
+	if _, err := io.ReadFull(r, trailer[:]); err != nil {
+		return Frame{}, 0, unexpected(err)
+	}
+	if crc != binary.BigEndian.Uint32(trailer[:]) {
+		return Frame{}, 0, ErrChecksum
+	}
+	return f, skipped, nil
+}
+
+func tooLarge(n int64, max int) error {
+	return fmt.Errorf("%w: header announces %d bytes, limit %d", ErrTooLarge, n, max)
+}
+
+// clipper copies JSON, leaving out what is beyond max bytes of each string. An
+// escape is kept whole or not at all; a cut UTF-8 sequence becomes U+FFFD when
+// the JSON is decoded.
+type clipper struct {
+	max    int
+	out    []byte
+	inside bool
+	n      int // bytes of the string met
+	escape int // bytes of an escape to come; -1: its kind is
+	keep   bool
+}
+
+func (c *clipper) add(p []byte) {
+	for _, b := range p {
+		switch {
+		case !c.inside:
+			c.inside, c.n, c.keep = b == '"', 0, true
+			c.out = append(c.out, b)
+			continue
+		case c.escape < 0:
+			if c.escape = 0; b == 'u' {
+				c.escape = 4
+			}
+		case c.escape > 0:
+			c.escape--
+		case b == '"':
+			c.inside = false
+			c.out = append(c.out, b)
+			continue
+		default:
+			c.keep = c.n < c.max
+			if b == '\\' {
+				c.escape = -1
+			}
+		}
+		c.n++
+		if c.keep {
+			c.out = append(c.out, b)
+		}
+	}
 }
 
 // unexpected maps io.EOF met after a frame has started to io.ErrUnexpectedEOF.

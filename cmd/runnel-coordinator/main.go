@@ -177,7 +177,7 @@ func runBudget(c config, logf func(string, ...any)) int64 {
 		return 0
 	}
 	cc := coord.Config{Segment: c.segment}
-	per := cc.StreamBytes() + cc.ReaderBytes()
+	per := cc.StreamBytes() + cc.ReaderBytes() + 2*cc.SessionBytes()
 	logf("memory for runs: %d MiB, enough for %d output streams with one reader each at once; a run that does not fit waits", b>>20, b/per)
 	if b < per {
 		logf("--memory-limit %s leaves no room for two runs at once beside a segment cache of %s: runs are loaded one at a time; raise it, or lower --segment-cache-bytes",

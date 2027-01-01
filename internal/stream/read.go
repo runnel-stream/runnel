@@ -60,6 +60,27 @@ type aheadSegment struct {
 	start uint64
 	done  chan struct{}
 	data  []byte
+	// release gives back the memory reserved for it (Options.ReserveAhead)
+	// once the fetch is over and no reader's next slot holds it. Guarded by
+	// Log.mu, as are fetched and dropped.
+	release          func()
+	fetched, dropped bool
+}
+
+// settleLocked releases a's memory once nothing of it is left to hold.
+func (a *aheadSegment) settleLocked() {
+	if a.fetched && a.dropped && a.release != nil {
+		a.release()
+		a.release = nil
+	}
+}
+
+// dropNextLocked empties r's next slot.
+func (r *logReader) dropNextLocked() {
+	if a := r.next; a != nil {
+		r.next, a.dropped = nil, true
+		a.settleLocked()
+	}
 }
 
 // NewReader returns a Reader of l, which l's Close also ends.
@@ -71,6 +92,31 @@ func (l *Log) NewReader() Reader {
 	return r
 }
 
+// ReaderHeld is what one reader of a Log holds outside the cache: the segment it
+// reads, and the one fetched ahead for it, for which memory was reserved
+// (Options.ReserveAhead) or not.
+type ReaderHeld struct {
+	Segment, Ahead int
+	Reserved       bool
+}
+
+// ReadersHeld is what every reader of l holds now.
+func (l *Log) ReadersHeld() (all []ReaderHeld) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for r := range l.readers {
+		var h ReaderHeld
+		if r.held != nil {
+			h.Segment = len(r.held.data)
+		}
+		if r.next != nil {
+			h.Ahead, h.Reserved = len(r.next.data), r.next.release != nil
+		}
+		all = append(all, h)
+	}
+	return all
+}
+
 func (r *logReader) ReadAt(ctx context.Context, off uint64, max int) ([]byte, error) {
 	return r.l.read(ctx, r, off, max)
 }
@@ -79,7 +125,8 @@ func (r *logReader) Close() {
 	r.l.mu.Lock()
 	defer r.l.mu.Unlock()
 	delete(r.l.readers, r)
-	r.closed, r.held, r.next = true, nil, nil
+	r.closed, r.held = true, nil
+	r.dropNextLocked()
 }
 
 // ReadAt returns between 1 and max bytes starting at off, all below
@@ -150,7 +197,8 @@ func (l *Log) read(ctx context.Context, r *logReader, off uint64, max int) ([]by
 			if a := r.next; a != nil && a.key == seg.Key {
 				// Moved on to the segment being fetched ahead for r: wait
 				// for that fetch rather than ask the cache, which may
-				// already have let it go.
+				// already have let it go. The one before is done with.
+				r.held = nil
 				l.mu.Unlock()
 				select {
 				case <-a.done:
@@ -159,10 +207,10 @@ func (l *Log) read(ctx context.Context, r *logReader, off uint64, max int) ([]by
 				}
 				l.mu.Lock()
 				if r.next == a {
-					r.next = nil
 					if a.data != nil && !r.closed {
 						r.held = &heldSegment{key: a.key, start: a.start, data: a.data}
 					}
+					r.dropNextLocked()
 				}
 				l.mu.Unlock()
 				continue
@@ -173,6 +221,9 @@ func (l *Log) read(ctx context.Context, r *logReader, off uint64, max int) ([]by
 				l.readAhead(r, seg, false, within, end)
 				return out, nil
 			}
+			// Let go of before the fetch, so that r never holds two.
+			r.held = nil
+			r.dropNextLocked()
 			l.mu.Unlock()
 			return l.readCached(ctx, r, seg, within, end)
 		}
@@ -212,7 +263,8 @@ func (l *Log) readCached(ctx context.Context, r *logReader, seg Segment, within,
 	out := append([]byte(nil), data[within:end]...)
 	l.mu.Lock()
 	if !r.closed && !l.closing {
-		r.held, r.next = &heldSegment{key: seg.Key, start: seg.Start, data: data}, nil
+		r.held = &heldSegment{key: seg.Key, start: seg.Start, data: data}
+		r.dropNextLocked()
 	}
 	l.mu.Unlock()
 	l.readAhead(r, seg, !hit, within, end)
@@ -273,10 +325,27 @@ func (l *Log) readAhead(r *logReader, seg Segment, cold bool, within, end uint64
 	if _, ok := l.cache.Peek(next.Key); ok {
 		return
 	}
-	l.rememberLocked(next.Key)
 	a := &aheadSegment{key: next.Key, start: next.Start, done: make(chan struct{})}
+	arrived := func() {}
+	if f := l.opts.ReserveAhead; f != nil {
+		fetched, release, ok := f(int64(next.Len), func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if r.next == a {
+				r.dropNextLocked()
+			}
+		})
+		if !ok {
+			return
+		}
+		a.release, arrived = release, fetched
+	}
+	l.rememberLocked(next.Key)
+	r.dropNextLocked()
 	if h := r.held; !r.closed && h != nil && h.key == seg.Key {
 		r.next = a
+	} else {
+		a.dropped = true
 	}
 	l.wg.Add(1)
 	go func() {
@@ -287,6 +356,9 @@ func (l *Log) readAhead(r *logReader, seg Segment, cold bool, within, end uint64
 		if err == nil && !l.closing {
 			a.data = data
 		}
+		a.fetched = true
+		arrived()
+		a.settleLocked()
 		close(a.done)
 	}()
 }
@@ -313,7 +385,7 @@ func (l *Log) forgetFromLocked(at uint64) {
 			r.held = nil
 		}
 		if r.next != nil && r.next.start >= at {
-			r.next = nil
+			r.dropNextLocked()
 		}
 	}
 	for _, s := range l.segs {

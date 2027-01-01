@@ -10,6 +10,7 @@ import (
 
 	"runnel.stream/runnel/internal/batch"
 	"runnel.stream/runnel/internal/names"
+	"runnel.stream/runnel/internal/stream"
 	"runnel.stream/runnel/internal/wire"
 )
 
@@ -57,19 +58,30 @@ type partBuf struct {
 	durable uint64       // their total
 	buf     []byte       // received, not yet written
 	since   time.Time    // when buf got its oldest byte
+	lost    uint64       // received when the flusher had ended: not kept
 	granted uint64       // WINDOW limit granted
-	mx      *streamMx    // the node's port; nil without metrics
+	// loan is what the port holds beyond the replica's reservation (loan.go),
+	// nil: nothing. returning: it is being given back. askAt is when the port
+	// may ask for one again, by the wall clock.
+	loan      *loan
+	returning bool
+	askAt     time.Time
+	loanFrom  uint64    // durable when loan was made
+	mx        *streamMx // the node's port; nil without metrics
 	// pressSince is when what the replica sent reached granted, while its
 	// parts are not durable (zero: it has credit). See pressLocked.
 	pressSince time.Time
 }
+
+// received is the end of what the replica sent. ex.mu is held.
+func (pb *partBuf) received() uint64 { return pb.durable + uint64(len(pb.buf)) + pb.lost }
 
 // pressLocked opens the port's backpressure interval at now if what the
 // replica sent has used up the window granted. A part window is raised
 // only by parts becoming durable (grant), never held back for a
 // downstream consumer, so its reason is always durability. ex.mu is held.
 func (pb *partBuf) pressLocked(now time.Time) {
-	if pb.mx != nil && pb.pressSince.IsZero() && pb.durable+uint64(len(pb.buf)) >= pb.granted {
+	if pb.mx != nil && pb.pressSince.IsZero() && pb.received() >= pb.granted {
 		pb.pressSince = now
 	}
 }
@@ -99,7 +111,12 @@ func (ex *execution) accrue(now time.Time) {
 	}
 }
 
-func (s *session) partBytes() int {
+// partBytes is the size of a full part of pb: a small one while there is a
+// budget and pb has no loan.
+func (s *session) partBytes(pb *partBuf) int {
+	if c := s.srv.cfg; s.srv.budget.total > 0 && (pb.loan == nil || pb.returning) {
+		return int(c.floorSegment())
+	}
 	if b := s.srv.cfg.Segment.SegmentBytes; b > 0 {
 		return b
 	}
@@ -113,12 +130,92 @@ func (s *session) partAge() time.Duration {
 	return defaultPartAge
 }
 
-// grant is the WINDOW limit at durable.
-func (s *session) grant(durable uint64) uint64 {
-	if w := s.srv.cfg.ProducerWindow; durable <= math.MaxUint64-w {
-		return durable + w
+// bufferLimit is the most pb's array may take; 0 without a budget. ex.mu is
+// held.
+func (s *session) bufferLimit(pb *partBuf) int {
+	switch c := s.srv.cfg; {
+	case s.srv.budget.total == 0:
+		return 0
+	case pb.loan == nil:
+		return int(c.floorWindow())
+	default:
+		return int(min(c.ProducerWindow, math.MaxInt))
 	}
-	return math.MaxUint64
+}
+
+// grant is pb's WINDOW limit now. ex.mu is held, or pb not shared yet.
+func (s *session) grant(pb *partBuf) uint64 {
+	c := s.srv.cfg
+	if s.srv.budget.total == 0 {
+		return addCap(pb.durable, c.ProducerWindow)
+	}
+	w := c.floorWindow()
+	if pb.loan != nil && !pb.returning {
+		w = int64(c.ProducerWindow)
+	}
+	return c.windowAt(pb.durable, pb.received(), w)
+}
+
+// grantLocked raises pb's window to what it may have now and reports it to
+// the replica. ex.mu is held.
+func (ex *execution) grantLocked(pb *partBuf) {
+	s := ex.s
+	g := s.grant(pb)
+	if g <= pb.granted {
+		return
+	}
+	pb.granted = g
+	// Closed before the WINDOW is queued: the replica never sees the
+	// credit while the interval still runs.
+	if !pb.pressSince.IsZero() && pb.received() < g {
+		pb.accrueLocked(s.srv.cfg.Segment.Now(), true)
+	}
+	s.sendCtl(&wire.Window{Port: pb.id, Limit: g})
+}
+
+// borrowLocked gets pb, of which bytes up to end arrive, a loan once it has a
+// small part buffered. ex.mu is held.
+func (ex *execution) borrowLocked(pb *partBuf, end uint64) {
+	srv := ex.s.srv
+	c := srv.cfg
+	if srv.budget.total == 0 || pb.loan != nil || c.loanBytes() <= 0 || end < pb.durable+uint64(c.floorSegment()) {
+		return
+	}
+	now := time.Now()
+	if now.Before(pb.askAt) {
+		return
+	}
+	pb.returning = false
+	pb.loan = srv.budget.borrow(ex.s.run.room, c.loanBytes(), c.Segment.Now(), func() { signal(ex.wake) })
+	pb.loanFrom = pb.durable
+	if pb.loan == nil {
+		pb.askAt = now.Add(loanRetry)
+	}
+}
+
+// settleLocked gives pb's loan back when it is due or pb has less than a small
+// part buffered, once what pb holds and may still be sent fits in the
+// replica's reservation. Only the flusher calls it, between two writes. ex.mu
+// is held.
+func (ex *execution) settleLocked(pb *partBuf) {
+	if pb.loan == nil {
+		return
+	}
+	srv := ex.s.srv
+	w := srv.cfg.floorWindow()
+	if pb.durable >= addCap(pb.loanFrom, uint64(srv.cfg.segmentBytes())) {
+		srv.budget.use(pb.loan, srv.cfg.Segment.Now())
+	}
+	due := srv.budget.due(pb.loan, srv.cfg.Segment.Now())
+	pb.returning = due || int64(len(pb.buf)) < srv.cfg.floorSegment()
+	if !pb.returning || pb.granted > addCap(pb.durable, uint64(w)) || int64(len(pb.buf)) > w {
+		return
+	}
+	if int64(cap(pb.buf)) > w {
+		pb.buf = append(make([]byte, 0, len(pb.buf)), pb.buf...)
+	}
+	srv.budget.repay(pb.loan)
+	pb.loan, pb.returning = nil, false
 }
 
 // startLease starts the lease ls handed to the session: it queues Batch
@@ -141,7 +238,7 @@ func (s *session) startLease(ls *leaseStart) {
 				pb.durable += part.Len
 			}
 		}
-		pb.granted = s.grant(pb.durable)
+		pb.granted = s.grant(pb)
 		durable[pb.name] = pb.durable
 		ex.ports = append(ex.ports, pb)
 	}
@@ -246,6 +343,12 @@ func (ex *execution) flusher() {
 		ex.ended = true
 		for _, pb := range ex.ports {
 			pb.accrueLocked(now, true)
+			// Nobody writes what is left: nothing more is kept of the port.
+			pb.lost, pb.buf = pb.lost+uint64(len(pb.buf)), nil
+			if pb.loan != nil {
+				s.srv.budget.repay(pb.loan)
+				pb.loan = nil
+			}
 		}
 	}()
 	tctx, tcancel := context.WithCancel(ex.ctx)
@@ -255,7 +358,7 @@ func (ex *execution) flusher() {
 		<-timer.done
 	}()
 	var armed time.Time // the deadline timer was last set to
-	size, age := s.partBytes(), s.partAge()
+	age := s.partAge()
 	next := 0 // the port to look at first
 	for {
 		now := s.srv.cfg.Segment.Now()
@@ -268,6 +371,9 @@ func (ex *execution) flusher() {
 		for i := range ex.ports {
 			j := (next + i) % len(ex.ports)
 			q := ex.ports[j]
+			ex.settleLocked(q)
+			ex.grantLocked(q) // a loan that is kept after all
+			size := s.partBytes(q)
 			switch {
 			case len(q.buf) == 0:
 			case len(q.buf) >= size:
@@ -342,15 +448,8 @@ func (ex *execution) flusher() {
 		if len(pb.buf) > 0 {
 			pb.since = s.srv.cfg.Segment.Now()
 		}
-		if g := s.grant(pb.durable); g > pb.granted {
-			pb.granted = g
-			// Closed before the WINDOW is queued: the replica never sees the
-			// credit while the interval still runs.
-			if !pb.pressSince.IsZero() && pb.durable+uint64(len(pb.buf)) < g {
-				pb.accrueLocked(s.srv.cfg.Segment.Now(), true)
-			}
-			s.sendCtl(&wire.Window{Port: pb.id, Limit: g})
-		}
+		ex.settleLocked(pb)
+		ex.grantLocked(pb)
 		s.sendCtl(&wire.Ack{Port: pb.id, Durable: pb.durable})
 		ex.mu.Unlock()
 		signal(ex.drained)
@@ -429,7 +528,7 @@ func (s *session) onBatchData(m *wire.Data) *wire.ErrorMsg {
 	n := uint64(len(m.Bytes))
 	ex.mu.Lock()
 	defer ex.mu.Unlock()
-	received := pb.durable + uint64(len(pb.buf))
+	received := pb.received()
 	switch {
 	case m.Offset != received:
 		return errMsg(wire.KindProtocol, "DATA at %d on port %d, which holds %d bytes of this execution", m.Offset, m.Port, received)
@@ -438,10 +537,18 @@ func (s *session) onBatchData(m *wire.Data) *wire.ErrorMsg {
 	case n == 0:
 		return nil
 	}
+	if ex.ended {
+		pb.lost += n // the session is closing: no COMMIT of it can succeed
+		return nil
+	}
 	if len(pb.buf) == 0 {
 		pb.since = s.srv.cfg.Segment.Now()
 	}
-	pb.buf = append(pb.buf, m.Bytes...)
+	ex.borrowLocked(pb, received+n)
+	pb.buf = stream.AppendWithin(pb.buf, m.Bytes, s.bufferLimit(pb))
+	if pb.loan != nil && !pb.returning && pb.granted-(received+n) <= uint64(s.srv.cfg.floorWindow()/2) {
+		ex.grantLocked(pb)
+	}
 	pb.mx.received(n)
 	s.trace.receivedBytes(len(m.Bytes))
 	if pb.mx != nil && !ex.ended && received+n >= pb.granted {
@@ -515,7 +622,7 @@ func (s *session) onCommit(m *wire.Commit) *wire.ErrorMsg {
 	c := batch.Commit{Execution: ex.e}
 	ex.mu.Lock()
 	for _, pb := range ex.ports {
-		if got, want := pb.durable+uint64(len(pb.buf)), m.Ports[pb.name]; got != want {
+		if got, want := pb.received(), m.Ports[pb.name]; got != want {
 			ex.mu.Unlock()
 			return errMsg(wire.KindProtocol, "COMMIT says %d bytes on port %s, %d were received", want, pb.name, got)
 		}
@@ -602,7 +709,7 @@ func (ex *execution) flushed() bool {
 	ex.mu.Lock()
 	defer ex.mu.Unlock()
 	for _, pb := range ex.ports {
-		if len(pb.buf) > 0 {
+		if len(pb.buf) > 0 || pb.lost > 0 {
 			return false
 		}
 	}

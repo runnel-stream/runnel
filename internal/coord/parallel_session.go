@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"maps"
 	"time"
 
 	"runnel.stream/runnel/internal/batch"
@@ -110,6 +111,8 @@ func (s *session) onReady(m *wire.Ready) *wire.ErrorMsg {
 	}
 	// The attempt holds nothing now, whatever lease it had before.
 	p.idleLocked(sa, 0, true)
+	maps.DeleteFunc(p.empty, func(o slotAttempt, _ bool) bool { return o.slot == sa.slot })
+	p.empty[sa] = true
 	s.rep.waiting, s.rep.readySeq = true, m.Seq
 	p.waiting = append(p.waiting, s)
 	r.mu.Unlock()
@@ -218,7 +221,7 @@ func (s *session) claim(h *wire.Held, unseen bool) *wire.ErrorMsg {
 	}
 	l := c.lease
 	if l == nil {
-		if !p.reserveReplicaLocked(s.srv.cfg.Segment.Now()) {
+		if !p.reserveReplicaLocked(s.srv.cfg.Segment.Now(), 0) {
 			// The shim reconnects and claims again. Once the batch is no
 			// longer held back it may go to another replica, and the claim
 			// is then answered DROP: work is repeated, nothing fails.

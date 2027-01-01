@@ -110,7 +110,7 @@ func TestProducerWindowIsAbsolute(t *testing.T) {
 }
 
 func TestDefaultWindowAndLagLimit(t *testing.T) {
-	e := newTestEnv(t, pipeline(stream.ModeReplay))
+	e := newTestEnv(t, pipeline(stream.ModeReplay), func(c *Config) { c.RunBudget = 0 })
 	require.Equal(t, uint64(16<<20), e.srv.cfg.ProducerWindow)
 	require.Equal(t, uint64(1<<30), e.srv.cfg.DefaultLagLimit)
 	require.Equal(t, 256, e.srv.cfg.MaxPendingConns)
@@ -234,7 +234,7 @@ func TestNewAttemptReplayState(t *testing.T) {
 		{Start: 1024, Len: 1024, CRC: wire.CRC32C(data[1024:2048])},
 		{Start: 2048, Len: 952, CRC: wire.CRC32C(data[2048:])},
 	}, p.Segments)
-	c.waitWindow(out, 3000+16<<20)
+	c.waitWindow(out, 3000+floorWindow)
 }
 
 func TestNewAttemptClosesOlderConnection(t *testing.T) {

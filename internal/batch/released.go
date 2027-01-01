@@ -585,6 +585,8 @@ func (o *Output) readRecord(ctx context.Context, rd *outputReader, i int, r rele
 			end := min(p.Len, within+uint64(max))
 			return data[within:end:end], nil
 		}
+		// Let go of before the fetch, so that rd never holds two parts.
+		rd.hold("", nil)
 		data, err := o.objects.Get(ctx, key, func(ctx context.Context) ([]byte, error) {
 			data, _, err := o.store.Get(ctx, key)
 			if err != nil {

@@ -27,7 +27,7 @@ import (
 // to another, and the only bound is each node's names.MaxExtMetricNames.
 
 const (
-	// maxStatsBytes bounds a STATS frame's payload; a larger one is a
+	// maxStatsBytes bounds a STATS frame's payload (frameLimit); a larger one is a
 	// protocol error.
 	maxStatsBytes = 64 << 10
 	// More than maxStatsInWindow STATS of one session within statsWindow is
@@ -60,9 +60,6 @@ func (r *statsRate) allow(now time.Time) bool {
 
 // onStats acts on a STATS frame of the session.
 func (s *session) onStats(f wire.Frame) *wire.ErrorMsg {
-	if len(f.Payload) > maxStatsBytes {
-		return errMsg(wire.KindProtocol, "STATS of %d bytes; at most %d", len(f.Payload), maxStatsBytes)
-	}
 	if !s.statsRate.allow(s.srv.cfg.Segment.Now()) {
 		return errMsg(wire.KindProtocol, "more than %d STATS within %v", maxStatsInWindow, statsWindow)
 	}

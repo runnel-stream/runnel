@@ -85,8 +85,9 @@ const (
 	// queued.
 	historyDrain = 2 * time.Second
 	// maxHistoryFrame is the largest LOG or SAMPLE payload kept; the shim
-	// sends at most about 256 KiB of lines.
-	maxHistoryFrame = 1 << 20
+	// sends at most about 256 KiB of lines, as encoded, or one line of 64 KiB,
+	// which takes up to 384 KiB when every byte is escaped.
+	maxHistoryFrame = inboundBytes
 	// maxHistoryLines and maxHistorySamples are the most items of a LOG or
 	// SAMPLE kept (the shim sends at most about 2,000 lines, and 10
 	// samples).
@@ -577,9 +578,9 @@ func (s *session) histKey() histKey {
 }
 
 // onHistory hands a LOG or SAMPLE frame of the session to the sink,
-// undecoded; it never fails the session. A frame too large is dropped and
-// counted here; the sink's writer decodes the rest.
-func (s *session) onHistory(f wire.Frame) {
+// undecoded; it never fails the session. A frame too large, whose skipped bytes
+// were not kept, is counted here; the sink's writer decodes the rest.
+func (s *session) onHistory(f wire.Frame, skipped int) {
 	h := s.srv.hist
 	kind := historyKindLog
 	if f.Type == wire.TSample {
@@ -587,8 +588,8 @@ func (s *session) onHistory(f wire.Frame) {
 	}
 	k := s.histKey()
 	switch {
-	case len(f.Payload) > maxHistoryFrame:
-		h.refuse(k, kind, fmt.Sprintf("%d bytes; at most %d", len(f.Payload), maxHistoryFrame))
+	case skipped > 0:
+		h.refuse(k, kind, fmt.Sprintf("%d bytes; at most %d", skipped, maxHistoryFrame))
 	case s.id.Attempt > math.MaxInt32:
 		h.refuse(k, kind, "attempt out of range")
 	default:

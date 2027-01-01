@@ -284,7 +284,7 @@ func (s *session) helloLocked(h *wire.Hello) *wire.ErrorMsg {
 		ack.NextCheckpointSeq = n.ckpt.last + 1
 	}
 	for i, st := range n.outputs {
-		limits[i] = st.grantLocked(st.log.Durable(), st.log.Released(), s.srv.cfg.ProducerWindow)
+		limits[i] = s.srv.grantStreamLocked(st, st.log.Durable(), st.log.Released())
 	}
 	n.sess = s
 	r.mu.Unlock()
@@ -656,6 +656,7 @@ func (s *session) openLog(st *streamState) (*stream.Log, *wire.ErrorMsg) {
 	}
 	opts := s.srv.cfg.Segment
 	opts.OnRelease = st.mx.onRelease()
+	opts.ReserveAhead = r.reserveAhead
 	l, err := stream.Open(s.storeCtx(), s.srv.cfg.Store, s.srv.cfg.Prefix, st.key, st.mode, opts)
 	if err != nil {
 		if errors.Is(err, stream.ErrContradicted) {
@@ -673,6 +674,9 @@ func (s *session) openLog(st *streamState) (*stream.Log, *wire.ErrorMsg) {
 	case st.log != nil:
 		_ = l.Close() // opened concurrently; it has written nothing
 		return st.log, nil
+	}
+	if s.srv.budget.total > 0 {
+		l.SetSizes(s.srv.cfg.floorSizes())
 	}
 	st.log = l
 	// A stream opened: its dead segments, if any, are looked for.

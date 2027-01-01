@@ -100,6 +100,15 @@ type streamState struct {
 	consumers []*consumer
 	limit     uint64 // last granted window limit
 	granted   bool
+	// loan is what the stream holds beyond its reservation (loan.go), nil:
+	// nothing. returning: it is being given back. idleSince is when the stream
+	// last had no small segment buffered; askAt when it may ask for a loan
+	// again. Both by the wall clock.
+	loan      *loan
+	returning bool
+	idleSince time.Time
+	loanFrom  uint64 // durable when loan was made
+	askAt     time.Time
 	subs      map[int]chan struct{} // woken when a consumer changes
 	nextSub   int
 	// pressReason is why the producer's live session has no credit since

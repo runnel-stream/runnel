@@ -142,6 +142,7 @@ No pipeline labels.
 | `runnel_coordinator_buffered_bytes` | gauge | | bytes received from producers and not yet durable |
 | `runnel_coordinator_run_memory_budget_bytes` | gauge | | memory the runs held at once may reserve ("The memory budget"); 0 without `--memory-limit` |
 | `runnel_coordinator_run_memory_reserved_bytes` | gauge | | memory the runs held in memory reserve; above the budget only while one run larger than all of it is held, alone |
+| `runnel_coordinator_run_memory_lent_bytes` | gauge | | memory of the budget that no run reserves and busy streams and readers use now; they give it back when a run or a replica waits for it. With the reserved bytes never above the budget |
 | `runnel_coordinator_runs_waiting` | gauge | | runs not loaded because the budget has no room for them. Above 0 for long: the coordinators are too few or too small. Each of their HELLOs counts as `retry` in `runnel_coordinator_hellos_total` |
 | `runnel_coordinator_members` | gauge | | coordinator replicas in this replica's view of the membership |
 | `runnel_coordinator_hellos_total` | counter | `outcome` | HELLOs answered: `accepted`, `redirected`, `retry` (an error the shim retries, such as a store that did not answer in time) or `refused` (for good: a bad token, a protocol error, a malformed control message, a superseded attempt, `lost`: data the node needs is gone from the object store, or its input would start below the stream's trim point). A connection that never sent a whole first frame, such as the kubelet's TCP probe, counts nothing |
@@ -1584,7 +1585,9 @@ for the queue dispatcher; the operator is not stopped.
 - **Coordinator memory while the store stalls.** A coordinator can hold up
   to `maxReplicas` × output ports × 16 MiB of unflushed output per
   parallel node, plus per stream its producer window (16 MiB) of bytes not
-  yet durable; `runnel_coordinator_buffered_bytes` shows the total.
+  yet durable; `runnel_coordinator_buffered_bytes` shows the total. With
+  `--memory-limit` the sum is bounded by "The memory budget": a port has
+  3 MiB, and the full 16 MiB only while there is room.
 
 ### Coordinator memory
 
@@ -1592,8 +1595,9 @@ What a coordinator holds live (read from the code; the sum is not
 measured directly):
 
     live ≈ cache budget
-         + streams being written × (producer window × 1.25 + two segments)
-         + readers × (two segments + 16.5 MiB)
+         + streams being written × (producer window + two segments)
+         + readers × (two segments + 1.5 MiB)
+         + connected nodes and replicas × 0.5 MiB
          + span writer (up to 2 × 64 MiB)
          + spans requests at once × 64 MiB
          + spans reads at once × (3 × 16 MiB + 8 MiB)
@@ -1602,14 +1606,20 @@ measured directly):
   whole objects (segments, and the parts and release records of parallel
   nodes that this coordinator writes), least recently used first out;
 - **per stream being written**: the bytes not yet durable, up to the
-  producer window of 16 MiB (× 1.25 for the buffer's spare capacity), the
-  copy of the segment being written to the store, and the stream's newest
-  segment (8 MiB by default), which the stream keeps outside the budget:
-  36 MiB with the defaults;
+  producer window of 16 MiB, and the segment being written to the store
+  (8 MiB by default), twice, since the client of GCS copies what it sends:
+  32 MiB. With `--memory-limit` that is what a stream written fast has while
+  there is room; any stream has 6 MiB ("The memory budget");
 - **per reader** (a consumer, or a parallel node's lease): the segment it
-  reads and the next one while it is fetched ahead for it, kept outside the
-  budget, and up to 66 chunks of 256 KiB on their way to a shim that is slow
-  to take them: 32.5 MiB at most, and little for a reader that keeps up;
+  reads, kept outside the cache's budget, and up to 6 chunks of 256 KiB on
+  their way to a shim: 9.5 MiB at most; and the next segment while it is
+  fetched ahead for it, if there is room;
+- **per connection of a shim**: the frame being received, at most 0.5 MiB. A
+  larger one is refused by its length, before it is read, and ends the
+  session; of an error message only the beginning is kept, and a log or
+  sample chunk is dropped and counted
+  (`runnel_history_dropped_total`). Apart from an error message that quotes
+  a program at length, no shim sends one;
 - plus, while the store stalls, the per-lease windows of parallel nodes
   (above);
 - **span writer**: the spans the coordinator holds before they are
@@ -1702,8 +1712,6 @@ above) on your own load, and raise the container's limit (the flag
 follows it) or run more coordinator replicas before resident memory nears
 the limit. With coordinators on the worker machines there is no number of
 replicas to set: raise `--coordinator-memory-limit` (2Gi there by default).
-A rework of the write path that would cut the memory per stream is left to
-the scale plan.
 
 ### The memory budget
 
@@ -1718,36 +1726,68 @@ runs held at once may reserve is
 
 A run reserves when it is loaded and gives back when it leaves memory (it
 ended, moved to another coordinator, or was idle for `--idle-evict`). It
-reserves the most it can hold by the code's own sizes:
+reserves the most it can hold while none of its streams has a loan (below):
 
-- **36 MiB for every output port**: the producer window of 16 MiB, a quarter
-  more, and two segments of 8 MiB (the newest, and the one being written);
-- **32.5 MiB for every input**: two segments and the chunks queued for the
-  shim;
+- **0.5 MiB for every node**: the largest frame its shim may send;
+- **6 MiB for every output port**: a window of 3 MiB, and a segment of 1.5 MiB
+  twice while it is written;
+- **9.5 MiB for every input**: one segment of full size, 8 MiB, and 6 chunks
+  of 256 KiB on their way to the shim;
+- **1 MiB for every node in checkpoint mode**: four checkpoint states;
 - **for a parallel node one working replica**, whatever its `maxReplicas`:
-  20 MiB for every port, one segment and one input, 60.5 MiB with one port.
-  Every further replica reserves the same when it is handed a batch and gives
-  it back when the batch ends.
+  3 MiB for every port, a part of 1.5 MiB twice, and one input, 15.5 MiB with
+  one port. Every further replica reserves the same when it is handed a batch
+  and gives it back when the batch ends, and 0.5 MiB for as long as it is
+  connected.
 
-Most runs hold much less than they reserve.
+**Loans.** What no run reserves is lent. A stream or a replica's port that has
+1.5 MiB buffered borrows 26 MiB, and has the full window of 16 MiB and
+segments of 8 MiB with it; a reader borrows the size of the segment it has
+fetched ahead. Reservations and loans together never exceed the budget, and
+the coordinator never lets a shim send more than what is held for its stream,
+so a store that stalls cannot take it over. A loan goes back when the stream
+has had less than 1.5 MiB buffered for a second, and at once (as soon as what
+is buffered is durable) when a run or a replica waits that the room would
+admit. The room that one needs is not lent again until it has it; room that
+nobody who waits can use stays lent.
 
-**Sizing.** What fits at once on one coordinator. The last column is a run of
-10 nodes in a tree, with 9 edges and 9 written streams, which reserves
-616.5 MiB:
+Namespaces share what may be lent equally: one may have more only while no
+other is refused a loan. Where there are fewer loans than busy namespaces they
+go round: each keeps a loan until it has written a full segment with it and for
+2 seconds more, then it goes to the namespace that has waited longest.
 
-| Memory limit | Segment cache | For runs | Streams, no reader | Streams with one reader each | Trees of 10 nodes |
-|---|---|---|---|---|---|
-| 2Gi (the default layout, and a worker coordinator) | 256Mi | 1254 MiB | 34 | 18 | 2 |
-| 1Gi | 256Mi | 435 MiB | 12 | 6 | only alone |
-| 512Mi (the base coordinator) | 64Mi | 217 MiB | 6 | 3 | only alone |
+Returning a loan needs the object store. While the store takes nothing, what is
+buffered can neither be stored nor dropped, so the loans stay out, without a
+bound, and a run that needs that room waits for as long as the store is down.
+It could not start without the store either.
 
-So with `--coordinator-memory-limit` L, about (0.8 × L - 384 MiB) / 68.5 MiB
-streams with a reader fit on each coordinator. A run of ten nodes in a tree
-needs 616.5 MiB: two fit in 2Gi, and a coordinator with less than 1280Mi runs
-such a run only alone. Ports are counted whether they are written
-yet or not, from the run's start to its end. What the runs leave free is for
-the further replicas of parallel nodes: 300 MiB let 4 more replicas with one
-port work at once. The coordinator logs its own figure when it starts.
+Without a loan a stream goes on, slower: it writes segments of 1.5 MiB, one
+after the other. With a store that takes 40 ms and 250 MB/s for an object that
+is 30 MiB/s for one stream, against 97 MiB/s with a loan, and more, smaller
+objects. So on a coordinator full of reservations, streams that need more than
+that each are held back: raise `--coordinator-memory-limit` if
+`runnel_coordinator_run_memory_lent_bytes` stays at the room that is left. A
+stream below 1.5 MiB/s never needs a loan.
+
+**Sizing.** What fits at once on one coordinator. Trees are runs of 10 nodes,
+with 9 edges and 9 written streams, which reserve 144.5 MiB each (154.5 MiB
+with all ten in checkpoint mode). The last column is how many streams can have
+a loan at once beside one such tree:
+
+| Memory limit | Segment cache | For runs | Streams, no reader | Streams with one reader each | Trees of 10 nodes | Loans beside one tree |
+|---|---|---|---|---|---|---|
+| 2Gi (the default layout, and a worker coordinator) | 256Mi | 1254 MiB | 209 | 76 | 8 | 42 |
+| 1Gi | 256Mi | 435 MiB | 72 | 26 | 3 | 11 |
+| 512Mi (the base coordinator) | 64Mi | 217 MiB | 36 | 13 | 1 | 2 |
+
+So with `--coordinator-memory-limit` L, about (0.8 × L - 384 MiB) / 16.5 MiB
+streams with a reader fit on each coordinator. These are what is admitted, not
+what runs at full speed: allow 26 MiB more for every stream that must be
+written at more than some 30 MiB/s. Ports are counted whether they are written
+yet or not, from the run's start to its end. The further replicas of parallel
+nodes come out of the same room, before the loans: 300 MiB let 18 more
+replicas with one port work at once. The coordinator logs its own figure when
+it starts.
 
 **A run that does not fit waits.** Its pods run, but their programs are not
 started: the shim asks again every few seconds, for as long as it takes, and
@@ -1756,7 +1796,10 @@ its nodes show the same message, usually within 10 seconds. Waiting fails
 nothing and does not count toward `maxRestarts`. A run that moves to a
 coordinator without room waits there in the same way, in the middle of its
 work. The remedy is a higher `--coordinator-memory-limit` or more
-coordinators.
+coordinators. A run that arrives while the room it needs is lent out waits too,
+until the loans are back and its shim asks again, some seconds. Its message then
+says that the room `is lent to busy streams, which are giving it back`. If it
+stays, the object store does not take what they have buffered.
 
 - **Namespaces share the coordinator fairly.** The share of each is the budget
   divided by the number of namespaces that hold a run there or wait for one.
@@ -1781,7 +1824,11 @@ coordinators.
   first time a node is held back
   (`no room for more than 3 working replicas now`). The run shows no message
   for it, and the idle replicas keep their machines: raise the memory limit,
-  or lower `maxReplicas` to what fits.
+  or lower `maxReplicas` to what fits. Without room even for its connection,
+  0.5 MiB, a replica asks again every few seconds, like a run that waits. One
+  that loses its connection in the middle of a batch finds its room kept for as
+  long as its batch is. After a move to another coordinator, replicas that may
+  still hold a batch go before those that hold none.
 - **A run larger than the whole budget holds a coordinator alone.** It is
   loaded only when the coordinator holds no other run, and no run is loaded
   beside it until it ends. Until then it keeps no room from anyone, so on a
@@ -1803,8 +1850,8 @@ coordinators.
 **What the budget does not cover:** the requests of the queue API (pushes alone
 can take more than the other 20 %, see "Memory of pushes": lower
 `--queue-requests` on a small coordinator that takes many large ones), the read
-API and the trace requests and reads of the formula above, frames arriving from
-shims up to their bound of 16 MiB each, what checkpoints and parallel nodes
+API and the trace requests and reads of the formula above, the first frame of
+a connection, which is at most 64 KiB, what checkpoints and parallel nodes
 remember of their records, and the merges of run logs. The container's memory
 limit remains the backstop: the budget makes overload rare, the limit keeps it
 to this one coordinator, whose runs then move or resume.
@@ -2565,7 +2612,7 @@ Each with what an operator sees and what to do.
   retention"), with its history. Do: delete it from the bucket by hand if
   it must go; retention policies come later.
 - **The memory budget covers the runs' streams and readers, not everything.**
-  Trace reads, queue pushes and arriving frames come on top, a run larger than the
+  Trace reads and queue pushes come on top, a run larger than the
   budget is loaded alone, and without `--memory-limit` there is no budget. A
   coordinator can then still be killed (`OOMKilled`, or exit 137); its runs
   move to another replica. Do: size by "Coordinator memory" and "The memory

@@ -1150,7 +1150,9 @@ might still have finished.
 Sizing: while the object store stalls, a coordinator can hold up to
 `maxReplicas` × output ports × 16 MiB of unflushed output per parallel
 node (16 MiB is the producer window of each port of each batch being
-worked on). A read API request on a parallel node's output port builds the
+worked on; with `--memory-limit`, which the install sets, a port has 3 MiB and
+the rest only while the memory budget has room: docs/guide/operations.md, "The
+memory budget"). A read API request on a parallel node's output port builds the
 port's offset index from its release records while it holds one of the
 read slots, so its cost grows with the number of batches the port has.
 

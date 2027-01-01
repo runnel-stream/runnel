@@ -95,6 +95,14 @@ func (s *session) deliver(in *input) {
 	off := in.sent
 	in.mu.Unlock()
 	delay, failing := readBackoff, false
+	// A place among the chunks queued is taken before one is read, and given
+	// back by the writer.
+	place := false
+	defer func() {
+		if place {
+			<-s.chunks
+		}
+	}()
 	for {
 		if in.log.Fenced() {
 			if err := lostOf(in.log); err != nil {
@@ -126,6 +134,14 @@ func (s *session) deliver(in *input) {
 				return
 			}
 			continue
+		}
+		if !place {
+			select {
+			case s.chunks <- struct{}{}:
+				place = true
+			case <-in.ctx.Done():
+				return
+			}
 		}
 		if in.starved != nil {
 			in.starved(off >= in.log.Released())
@@ -178,6 +194,7 @@ func (s *session) deliver(in *input) {
 		in.sent = off
 		in.mu.Unlock()
 		if s.enqueue(f) {
+			place = false
 			s.node.cons.mx.delivered(len(data))
 			s.trace.deliveredBytes(len(data))
 		}

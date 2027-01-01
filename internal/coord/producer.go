@@ -89,6 +89,9 @@ func (s *session) onData(m *wire.Data) *wire.ErrorMsg {
 	n := uint64(len(m.Bytes))
 	s.run.mu.Lock()
 	limit := st.limit
+	if m.Offset <= limit && n <= limit-m.Offset {
+		s.run.borrowLocked(st, m.Offset+n)
+	}
 	s.run.mu.Unlock()
 	if m.Offset > math.MaxUint64-n || m.Offset+n > limit {
 		return errMsg(wire.KindProtocol, "DATA [%d,+%d) on port %d beyond window %d", m.Offset, n, m.Port, limit)
@@ -198,6 +201,12 @@ func (s *session) watch(st *streamState, acked, granted uint64) {
 	defer unsubLog()
 	consCh, unsubCons := r.subscribeConsumers(st)
 	defer unsubCons()
+	var timer *time.Timer // the next look at the stream's loan
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		if l.Fenced() {
 			if err := l.Lost(); err != nil {
@@ -221,7 +230,8 @@ func (s *session) watch(st *streamState, acked, granted uint64) {
 			r.mu.Unlock()
 			return
 		}
-		limit := st.grantLocked(durable, released, s.srv.cfg.ProducerWindow)
+		again := r.settleLoanLocked(st, false)
+		limit := s.srv.grantStreamLocked(st, durable, released)
 		if st.mx != nil {
 			st.pressLocked(st.pressureLocked(l.Next(), released, limit), s.srv.cfg.Segment.Now())
 		}
@@ -234,9 +244,19 @@ func (s *session) watch(st *streamState, acked, granted uint64) {
 			s.sendCtl(&wire.Ack{Port: st.id, Durable: durable})
 			acked = durable
 		}
+		var look <-chan time.Time
+		if again > 0 {
+			if timer == nil {
+				timer = time.NewTimer(again)
+			} else {
+				timer.Reset(again)
+			}
+			look = timer.C
+		}
 		select {
 		case <-logCh:
 		case <-consCh:
+		case <-look:
 		case <-s.closing:
 			return
 		}
@@ -393,7 +413,7 @@ func (s *session) onCheckpoint(m *wire.Checkpoint) *wire.ErrorMsg {
 		}
 	}
 	c.last, c.in, c.out = m.Seq, m.In, maps.Clone(m.Out)
-	c.put(&stream.Checkpoint{Seq: m.Seq, Epoch: s.id.Attempt, In: m.In, Out: maps.Clone(m.Out), State: bytes.Clone(m.State)})
+	c.put(&stream.Checkpoint{Seq: m.Seq, Epoch: s.id.Attempt, In: m.In, Out: maps.Clone(m.Out), State: m.State}) // State is a copy the decoder made
 	return nil
 }
 

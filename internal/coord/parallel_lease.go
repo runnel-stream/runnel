@@ -196,7 +196,7 @@ func (p *parallelNode) deadline() time.Time {
 	if len(p.waiting) > 0 && len(p.seen) > 0 {
 		earliest(p.seen[0].at.Add(r.srv.cfg.BatchAge))
 	}
-	if p.noRoom || (p.extra > 0 && p.undrainedLocked() > 0) {
+	if p.noRoom {
 		earliest(now.Add(roomRetry))
 	}
 	earliest(p.retryAt)
@@ -304,7 +304,7 @@ func (p *parallelNode) assign() {
 			p.pruneSightingsLocked()
 			continue // the waiting list may have changed meanwhile
 		}
-		if !p.reserveReplicaLocked(now) {
+		if !p.reserveReplicaLocked(now, p.unclaimedLocked(now)) {
 			p.noRoom = true
 			return
 		}
@@ -313,6 +313,7 @@ func (p *parallelNode) assign() {
 		c.lease = l
 		p.leases[l] = struct{}{}
 		p.recordSeqLocked(l.e, c.Start)
+		delete(p.empty, slotAttempt{s.id.Slot, s.id.Attempt})
 		addExec(&c.execs, l.e)
 		s.rep.lease = l
 		s.rep.start = &leaseStart{l: l, from: inputFrom(c.Start)}
