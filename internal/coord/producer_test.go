@@ -632,6 +632,9 @@ func TestCheckpointRestartWindowStartsAtCheckpoint(t *testing.T) {
 	checkpointTo(c, 1, 0, 100, `{}`)
 	c.waitAck(out, window)
 	c.waitWindow(out, 2*window)
+	// Neither says that the checkpoint is stored, and an attempt started
+	// before that rightly resumes at 0. The release follows the store.
+	e.eventually(func() bool { return e.status("src").Ports[0].Released == 100 }, "released 100")
 	c.close()
 
 	c = dial(t, e.addr)

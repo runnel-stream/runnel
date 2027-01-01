@@ -999,8 +999,15 @@ func TestConsoleCoordinatorAccessOnlyInEnvironments(t *testing.T) {
 		require.NoError(t, e.admin.Create(e.ctx, sar))
 		return sar.Status.Allowed
 	}
-	require.True(t, allowed(env, "get", names.RunResource, names.StreamsSubresource, "etl-1"))
-	require.True(t, allowed(env, "create", names.QueueResource, names.QueueItemsSubresource, "inbox"))
+	// The API server's authorizer learns of a RoleBinding from a watch, a
+	// moment after the create returns. Each binding is awaited by one access
+	// it grants; what is refused below is then refused with both in force.
+	require.Eventually(t, func() bool {
+		return allowed(env, "get", names.RunResource, names.StreamsSubresource, "etl-1")
+	}, guardWait, guardTick, "%s never took effect", names.StreamReaderRole)
+	require.Eventually(t, func() bool {
+		return allowed(env, "create", names.QueueResource, names.QueueItemsSubresource, "inbox")
+	}, guardWait, guardTick, "%s never took effect", names.QueuePusherRole)
 	require.True(t, allowed(env, "get", names.QueueResource, names.QueueItemsSubresource, "inbox"))
 	require.False(t, allowed(env, "update", names.QueueResource, names.QueueItemsSubresource, "inbox"))
 	require.False(t, allowed(env, "delete", names.QueueResource, names.QueueItemsSubresource, "inbox"))
