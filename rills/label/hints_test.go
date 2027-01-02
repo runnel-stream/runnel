@@ -565,17 +565,31 @@ func TestPoseLandmarksSchemaRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []string{
-		`{"fps": 0}`,
-		`{"poses": 5}`,
+		`{"fps": "10"}`,
+		`{"poses": 1.5}`,
 		`{"points": []}`,
-		`{"points": [33]}`,
-		`{"points": [1, 1]}`,
+		`{"points": [1.5]}`,
+		`{"minConfidence": null}`,
 		`{"world": null}`,
 		`{"faces": 1}`,
 	} {
 		errs, err := params.ValidateConfig(d.ConfigSchema, []byte(c))
 		if err != nil || len(errs) == 0 {
 			t.Errorf("%s: %v %v, want an error of the config", c, err, errs)
+		}
+	}
+	// The schema compares no numbers (params.MaxNumberComparisons): the
+	// script refuses these (test_config_errors in test_pose_landmarks.py).
+	for _, c := range []string{
+		`{"fps": 0}`,
+		`{"poses": 5}`,
+		`{"points": [33]}`,
+		`{"points": [1, 1]}`,
+		`{"minConfidence": 1.5}`,
+	} {
+		errs, err := params.ValidateConfig(d.ConfigSchema, []byte(c))
+		if err != nil || len(errs) != 0 {
+			t.Errorf("%s: %v %v, want it left to the script", c, err, errs)
 		}
 	}
 }

@@ -386,6 +386,11 @@ _NOISE = re.compile(
     rb"|Created TensorFlow Lite XNNPACK delegate for CPU"
     rb"|Feedback manager requires a model with a single signature inference"
     rb"|Using NORM_RECT without IMAGE_DIMENSIONS is only supported for the square ROI"
+    rb"|Creating LiteRT environment with options"
+    rb"|RegisterAccelerator: ptr="
+    rb"|DestroyAccelerator: ptr="
+    rb"|XNNPACK CPU accelerator registered"
+    rb"|Flatbuffer model initialized directly from incoming litert model"
     rb")|WARNING: All log messages before absl::InitializeLog\(\) is called are written to STDERR"
 )
 

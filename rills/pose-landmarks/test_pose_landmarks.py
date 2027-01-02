@@ -149,9 +149,12 @@ class TestPure(unittest.TestCase):
         self.assertEqual(r["poses"][0]["landmarks"], [[0.1, 0.0, -0.1235, None]])
 
     def test_config_errors(self):
+        # The config schema leaves the ranges to parse_config.
         for cfg in (
             {"fps": 0},
             {"fps": -1},
+            {"fps": -0.5},
+            {"fps": True},
             {"fps": "10"},
             {"fps": None},
             {"poses": 5},
@@ -163,11 +166,19 @@ class TestPure(unittest.TestCase):
             {"points": 11},
             {"points": [33]},
             {"points": [-1]},
+            {"points": [0, 33]},
+            {"points": [0, 0]},
             {"points": [1.5]},
             {"points": [True]},
             {"points": [11, 12, 11]},
             {"world": "yes"},
+            {"poses": -1},
+            {"poses": "2"},
             {"minConfidence": 1.5},
+            {"minConfidence": 1.0001},
+            {"minConfidence": -0.1},
+            {"minConfidence": "0.5"},
+            {"minConfidence": None},
             {"faces": 1},
             [],
         ):
@@ -187,6 +198,10 @@ class TestPure(unittest.TestCase):
         )
         self.assertEqual(pl.parse_config({"fps": 2, "poses": 4, "minConfidence": 0})["fps"], 2)
         self.assertEqual(pl.parse_config({"points": [0, 32]})["points"], [0, 32])
+        # The ends of the ranges are inside them.
+        self.assertEqual(pl.parse_config({"poses": 1, "minConfidence": 1})["minConfidence"], 1)
+        self.assertEqual(pl.parse_config({"fps": 0.01})["fps"], 0.01)
+        self.assertEqual(pl.parse_config({"points": list(range(33))})["points"], list(range(33)))
 
     def test_config_file(self):
         with tempfile.TemporaryDirectory() as d:

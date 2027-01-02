@@ -947,6 +947,8 @@ func TestReplicaKeepsItsConnection(t *testing.T) {
 			require.Equal(t, b.Start, a.expectBatch().Start)
 			a.run(b)
 			a.close()
+			// The account alone does not show it: the first connection is the run's own.
+			e.eventually(func() bool { return len(e.parStatus().Parallel.Connected) == others }, "its session ended again")
 			e.requireAccount(oneParRun+int64(max(others-1, 0))*inboundBytes, 0)
 			require.NotNil(t, again(t, e, 5), "the batch is done")
 			checkAccount(t, e.srv)
