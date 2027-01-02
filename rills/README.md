@@ -57,6 +57,7 @@ Transforms and connectors:
 | `zip-list` | source | one JSON row per file of a remote zip, its index read by HTTP range requests |
 | `zip-read` | source | files' content out of a remote zip, by HTTP range requests, decompressed and checked |
 | `face-landmarks` | transform | a video to one JSON row per frame: face boxes, blendshapes, head pose (MediaPipe, CPU) |
+| `pose-landmarks` | transform | a video to one JSON row per frame: 33 body landmarks a person, in the frame and in metres (MediaPipe, CPU) |
 
 Credentials: the gcs rills and `bigquery` use the Google client's default credentials
 (the shim's metadata stand-in, `GCE_METADATA_HOST`); the s3 rills use the
@@ -103,7 +104,8 @@ node's credentials, by the same rule, and its program gets them as a
 ## Layout
 
 - `<name>/main.go`: the program (`python/runner.py` for python,
-  `face-landmarks/face_landmarks.py` for face-landmarks). It reads its config from
+  `face-landmarks/face_landmarks.py` for face-landmarks,
+  `pose-landmarks/pose_landmarks.py` for pose-landmarks). It reads its config from
   `/runnel/config.json`, rows on stdin, writes rows on stdout, and logs and
   claims stdout for ports (`{"runnel":"route","port":…,"lines":N}`) on
   stderr.
@@ -152,6 +154,11 @@ node's credentials, by the same rule, and its program gets them as a
   requirements.txt`; its hashes cover Linux amd64 and arm64 and macOS
   arm64) and the model in
   `FACE_LANDMARKS_MODEL`, and skips without them.
+- `pose-landmarks/` is its twin for the body (`pose_landmarks.py`, MediaPipe
+  Pose Landmarker, the "full" model): the same packages, image and tests,
+  with `POSE_LANDMARKS_PYTHON` (the same venv serves both) and
+  `POSE_LANDMARKS_MODEL`. Its stderr goes through a filter that leaves out
+  what MediaPipe logs on every start, matched line by line.
 - `pytorch/` is a Go runner in front of Python: its image is the official
   `pytorch/pytorch` runtime (the tag in the `Dockerfile`, linux/amd64
   only, about 4 GB compressed) with a non-root user and

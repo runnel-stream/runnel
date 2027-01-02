@@ -358,6 +358,7 @@ Transforms and connectors:
 | `zip-list` | source | one JSON row per file of a zip on an HTTP server, by range requests |
 | `zip-read` | source | the content of files of a zip on an HTTP server, by range requests |
 | `face-landmarks` | transform | a video to one JSON row per frame with the faces found |
+| `pose-landmarks` | transform | a video to one JSON row per frame with the people found: 33 body points each |
 
 Worth knowing:
 

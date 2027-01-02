@@ -14,7 +14,7 @@ So this page is about where the two are built differently, because that decides 
 | Data between steps | records stream from node to node while both run | small values through XCom; anything large goes through storage you set up |
 | Where it runs | any Kubernetes, or one command on a laptop | workers of several kinds, Kubernetes among them |
 | Scheduling | cron, queues of work items | cron, data intervals, backfills, assets, sensors |
-| Integrations | 40 ready-made nodes | hundreds of operators and hooks |
+| Integrations | 44 ready-made nodes | hundreds of operators and hooks |
 | Operated by an agent | 45 tools in the console's MCP server | through separate projects |
 
 ## Where Runnel fits better

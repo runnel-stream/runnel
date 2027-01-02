@@ -78,7 +78,7 @@ other ready-made pipelines.
 
 ## What you get
 
-- **Rills**: 43 ready-made nodes with typed config, named as
+- **Rills**: 44 ready-made nodes with typed config, named as
   `name@version`: SQL on PostgreSQL, MySQL and SQL Server, BigQuery,
   ClickHouse, dbt, Kafka, SQS, Pub/Sub, MongoDB, Redis, Elasticsearch, HTTP,
   email, SFTP, Slack, S3, GCS, Parquet, Python, JavaScript, shell, PyTorch.

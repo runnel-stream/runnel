@@ -14,7 +14,7 @@ import (
 // a title and a description on every property, at any depth.
 var annotated = []string{"router", "devnull", "random", "inline", "mock", "duckdb",
 	"js", "python", "filter", "dedupe", "json-map", "json-split", "csv-json", "json-csv", "parquet-json", "json-parquet", "decompress", "http",
-	"gcs-read", "gcs-list", "gcs-write", "queue-push", "zip-list", "zip-read", "face-landmarks",
+	"gcs-read", "gcs-list", "gcs-write", "queue-push", "zip-list", "zip-read", "face-landmarks", "pose-landmarks",
 	"s3-read", "s3-list", "s3-write", "pytorch", "sql", "shell", "slack", "sftp", "bigquery", "dbt", "kafka", "email",
 	"mongodb", "redis", "elasticsearch", "clickhouse", "sqs", "pubsub"}
 
@@ -430,6 +430,11 @@ func TestStarterSchemasKeepConfigs(t *testing.T) {
 			`{"fps": 10, "faces": 2}`,
 			`{"fps": 0.5, "faces": 4, "blendshapes": false, "pose": false, "landmarks": true, "minConfidence": 0}`,
 		},
+		"pose-landmarks": {
+			`{}`,
+			`{"fps": 15, "points": [11, 12, 23, 24]}`,
+			`{"fps": 0.5, "poses": 4, "points": [32, 0], "world": false, "minConfidence": 0}`,
+		},
 		"sql": {
 			`{"driver": "postgres", "mode": "query", "credential": "db", "query": "SELECT 1"}`,
 			`{"driver": "mysql", "mode": "query", "credential": "db", "host": "h", "port": 3307, "database": "d", "user": "u", "tls": "verify-full", "connectionParams": {"sql_mode": "ANSI"}, "query": "SELECT ?, ?", "params": [1, null], "statementTimeoutMs": 1000}`,
@@ -542,6 +547,31 @@ func TestPytorchSchemaRefuses(t *testing.T) {
 		`{"code": "x", "checkpoint": {}}`,
 		`{"code": "x", "packages": ["-e ."]}`,
 		`{"code": "x", "epochs": 1}`,
+	} {
+		errs, err := params.ValidateConfig(d.ConfigSchema, []byte(c))
+		if err != nil || len(errs) == 0 {
+			t.Errorf("%s: %v %v, want an error of the config", c, err, errs)
+		}
+	}
+}
+
+func TestPoseLandmarksSchemaRefuses(t *testing.T) {
+	label, err := Label(filepath.Join("..", "pose-landmarks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := pipeline.ParseDescriptor(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{
+		`{"fps": 0}`,
+		`{"poses": 5}`,
+		`{"points": []}`,
+		`{"points": [33]}`,
+		`{"points": [1, 1]}`,
+		`{"world": null}`,
+		`{"faces": 1}`,
 	} {
 		errs, err := params.ValidateConfig(d.ConfigSchema, []byte(c))
 		if err != nil || len(errs) == 0 {

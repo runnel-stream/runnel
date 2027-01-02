@@ -61,9 +61,9 @@ Split the work in two pipelines and a Queue between them:
    {"url": "{{$.url}}", "member": "{{$.name}}"}
    ```
 
-   followed by the steps for that one file (`face-landmarks`, for a
-   video). Each file is then its own Run: retried on its own, run side by
-   side up to the Queue's `maxConcurrent`.
+   followed by the steps for that one file (`face-landmarks` or
+   `pose-landmarks`, for a video). Each file is then its own Run: retried
+   on its own, run side by side up to the Queue's `maxConcurrent`.
 
 ```yaml
 apiVersion: runnel.stream/v1alpha1
@@ -132,9 +132,9 @@ The bytes `zip-read` writes are recorded like any stream: a 5 GB video
 read by `zip-read` is 5 GB in the object store, kept as long as the Run's
 retention says (the next section). Set `retention.afterEnd` on the
 per-file pipeline so that each Run's copy goes away after a while, and
-give the downstream node room for its input (`face-landmarks` spools
-the video to its disk: request `ephemeral-storage` of at least the
-largest file).
+give the downstream node room for its input (`face-landmarks`
+and `pose-landmarks` spool the video to their disk: request
+`ephemeral-storage` of at least the largest file).
 
 ## A pipeline that stays small while it runs
 

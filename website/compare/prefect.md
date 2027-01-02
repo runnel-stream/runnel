@@ -12,7 +12,7 @@ Prefect is probably the shortest path from a Python script to something schedule
 | Data between steps | a stream of records while both run | return values of functions |
 | Control plane | in your cluster, nothing outside it | Prefect Cloud, or a server you host |
 | Where steps run | pods on any Kubernetes | workers you run, on several kinds of infrastructure |
-| Ready-made pieces | 43 rills | a large set of integration packages |
+| Ready-made pieces | 44 rills | a large set of integration packages |
 | Operated by an agent | 45 tools in the console's MCP server | check their docs for the current state |
 
 ## Where Runnel fits better

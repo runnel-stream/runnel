@@ -17,6 +17,6 @@ web/package.json. The following are under other terms:
 - JetBrains Mono (the console's code font): SIL Open Font License 1.1.
   Source: https://github.com/JetBrains/JetBrainsMono
 
-The images of some rills (python, dbt, shell, pytorch, face-landmarks)
-are built on base images and packages that carry their own licences,
-which are inside those images.
+The images of some rills (python, dbt, shell, pytorch, face-landmarks,
+pose-landmarks) are built on base images and packages that carry their
+own licences, which are inside those images.

@@ -151,7 +151,7 @@ images-push:
 RILLS := router devnull random inline mock \
 	js python filter dedupe json-map json-split csv-json json-csv parquet-json json-parquet decompress \
 	http gcs-read gcs-list gcs-write queue-push duckdb \
-	zip-list zip-read face-landmarks s3-read s3-list s3-write sql shell slack sftp bigquery dbt kafka email \
+	zip-list zip-read face-landmarks pose-landmarks s3-read s3-list s3-write sql shell slack sftp bigquery dbt kafka email \
 	mongodb redis elasticsearch clickhouse sqs pubsub
 # Rills whose image is linux/amd64 only and gigabytes large: in no default
 # list, built and pushed by name (make rills RILLS=pytorch, make rills-push

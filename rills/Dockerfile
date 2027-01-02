@@ -6,10 +6,10 @@
 # make rills builds them all and adds the descriptor label. The Go rills
 # share one build stage (duckdb, which needs cgo, and bigquery, kafka, mongodb
 # and redis, Go modules of their own, have theirs); python,
-# face-landmarks, shell, dbt and pytorch have their own images (shell: its Go
-# runner on Debian with command-line tools; dbt: its Go runner on Python with
-# dbt and git; pytorch: its Go runner on the official
-# PyTorch image, built only by name).
+# face-landmarks, pose-landmarks, shell, dbt and pytorch have their own images
+# (shell: its Go runner on Debian with command-line tools; dbt: its Go runner
+# on Python with dbt and git; pytorch: its Go runner on the official PyTorch
+# image, built only by name).
 
 FROM --platform=$BUILDPLATFORM golang:1.25 AS build
 ARG TARGETARCH
@@ -373,6 +373,38 @@ PY
 COPY rills/face-landmarks/face_landmarks.py /usr/local/lib/runnel/face_landmarks.py
 USER 65532:65532
 ENTRYPOINT ["python3", "-u", "/usr/local/lib/runnel/face_landmarks.py"]
+
+# pose-landmarks runs pose_landmarks.py, face-landmarks' twin for the body
+# (MediaPipe Pose Landmarker). The steps up to the packages are the same, for
+# the reasons given there. The model ("full", float16, Apache 2.0) is fetched
+# here from its versioned URL and checked against its SHA-256 in the same
+# step, so the rill needs no network at run time.
+FROM python:3.12-slim AS pose-landmarks
+RUN apt-get update && apt-get install -y --no-install-recommends libglvnd0 libgles2 && \
+    cd /tmp && apt-get download libegl1 && dpkg -x libegl1_*.deb egl && \
+    lib="$(dirname "$(dpkg -L libglvnd0 | grep '/libGLdispatch\.so\.0$')")" && \
+    cp -a egl/usr/lib/*/libEGL.so.1* "$lib/" && ldconfig && \
+    rm -rf /tmp/egl /tmp/libegl1_*.deb /var/lib/apt/lists/*
+RUN useradd --uid 65532 --user-group --no-create-home --home-dir /tmp --shell /usr/sbin/nologin rill
+ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg
+COPY rills/pose-landmarks/requirements.txt /usr/local/lib/runnel/requirements.txt
+RUN pip install --no-cache-dir --disable-pip-version-check --no-deps --require-hashes --only-binary=:all: \
+    -r /usr/local/lib/runnel/requirements.txt
+RUN python3 - <<'PY'
+import hashlib, sys, urllib.request
+url = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"
+want = "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1"
+with urllib.request.urlopen(url, timeout=300) as r:
+    data = r.read()
+got = hashlib.sha256(data).hexdigest()
+if got != want:
+    sys.exit("pose_landmarker_full.task: sha256 %s, want %s" % (got, want))
+with open("/usr/local/lib/runnel/pose_landmarker_full.task", "wb") as f:
+    f.write(data)
+PY
+COPY rills/pose-landmarks/pose_landmarks.py /usr/local/lib/runnel/pose_landmarks.py
+USER 65532:65532
+ENTRYPOINT ["python3", "-u", "/usr/local/lib/runnel/pose_landmarks.py"]
 
 # pytorch is linux/amd64 only (the Makefile's RILLS_AMD64). The constraints
 # keep pip from putting another torch into the venv than the image's, which

@@ -1,0 +1,64 @@
+{
+  "name": "pose-landmarks",
+  "version": "0.1.0",
+  "category": "transform",
+  "title": "Pose landmarks",
+  "description": "Reads a video and writes one JSON row per frame with the people found: 33 body landmarks each, in the frame and in metres.",
+  "input": {
+    "mediaType": "*/*"
+  },
+  "recovery": "atomic",
+  "outputs": [
+    {
+      "name": "output",
+      "mediaType": "application/x-ndjson"
+    }
+  ],
+  "docs": "# pose-landmarks\n\nReads one video file's bytes and writes one JSON row per processed frame\nwith the people MediaPipe Pose Landmarker (the \"full\" model) finds in it\n(on the CPU), frames with nobody included, then a summary row:\n\n```json\n{\"frame\":120,\"t\":4.0,\"poses\":[{\"landmarks\":[[0.5121,0.2034,-0.3127,0.9998],[0.5188,0.1911,-0.2954,0.9997]],\"world\":[[0.0213,-0.6127,-0.2871],[0.0262,-0.6488,-0.2743]]}]}\n{\"summary\":{\"frames\":300,\"processed\":300,\"withPose\":287,\"fps\":30.0,\"width\":640,\"height\":360}}\n```\n\n(Here `points` is `[0, 2]`; without it each list has 33 entries.)\n\n- `frame`: the frame's index in the video, from 0.\n- `t`: the frame's time from the decoder, in seconds, 3 decimals (a video\n  with a variable frame rate keeps its real times). Where the decoder gives\n  none, or one that does not grow, it is `frame / fps`; `t` always grows.\n- `poses`: one object per person, ordered left to right by the centre of\n  all 33 landmarks, whichever of them `points` keeps.\n- `landmarks`: the points as `[x, y, z, visibility]`, 4 decimals. `x` and\n  `y` are shares of the frame's width and height, from the top left; a\n  point outside the frame has values below 0 or above 1. `z` is the depth\n  from the middle of the hips, smaller is nearer to the camera, on about\n  the scale of `x`. `visibility`, 0 to 1, is how likely the point is in the\n  frame and not hidden.\n- `world`: the same points as `[x, y, z]` in metres, from the middle of the\n  hips, 4 decimals. They are the model's estimate from one camera, not a\n  measurement.\n\nA point is always given, also when the model only guesses it: look at its\n`visibility` before you use it.\n\nThe summary row ends the output, so a consumer can tell a complete\nresult: `frames` decoded, `processed` (after `fps` sampling), `withPose`\n(processed frames with at least one person), the video's `fps`, `width`\nand `height`.\n\nMediaPipe gives no identity across frames: the first pose of one row need\nnot be the same person as the first pose of the next. With more than one\nperson, the left-to-right order tells them apart only while they keep\ntheir sides.\n\n## Landmarks\n\nLeft and right are the person's own.\n\n| | | |\n|---|---|---|\n| 0 nose | 11 left shoulder | 22 right thumb |\n| 1 left eye, inner | 12 right shoulder | 23 left hip |\n| 2 left eye | 13 left elbow | 24 right hip |\n| 3 left eye, outer | 14 right elbow | 25 left knee |\n| 4 right eye, inner | 15 left wrist | 26 right knee |\n| 5 right eye | 16 right wrist | 27 left ankle |\n| 6 right eye, outer | 17 left little finger | 28 right ankle |\n| 7 left ear | 18 right little finger | 29 left heel |\n| 8 right ear | 19 left index finger | 30 right heel |\n| 9 mouth, left | 20 right index finger | 31 left foot, toes |\n| 10 mouth, right | 21 left thumb | 32 right foot, toes |\n\n## Input\n\nAny container and codec the image's OpenCV (FFmpeg) opens: mp4 (H.264,\nMPEG-4), webm (VP8, VP9), mkv, mov, avi. The input is spooled to a file in\nthe temporary directory first (the decoder needs to seek) and removed when\nthe node ends, whether it succeeds, fails or is stopped. An empty input,\nor one the decoder cannot open, fails the node (exit 1).\n\n## Config\n\n| Field | | |\n|---|---|---|\n| `fps` | number above 0 | process frames at about this rate, sampled by time; default every frame |\n| `poses` | 1 to 4 | how many people are looked for; default 1 |\n| `points` | list of 0 to 32 | the landmarks to keep, in `landmarks` and `world` alike; default all 33 |\n| `world` | boolean | default true; false leaves `world` out |\n| `minConfidence` | 0 to 1 | for detection, presence and tracking; default 0.5 |\n\n```json\n{\"fps\": 15, \"points\": [11, 12, 23, 24]}\n```\n\n`points` are written in the order you give them: the first entry of\n`landmarks` and of `world` is the first index of the list. An empty list,\nor an index named twice, is an error.\n\nWith `fps`, a frame is processed when it is the first of its\n`1/fps` step of the video's timeline; the others are still decoded\n(codecs need them) but not converted or read for people. When the\ncontainer gives no frame rate, the steps are taken from the frames'\ntimes alone (and `t` from the decoder's times, or `frame / 30` where it\ngives none); the summary's `fps` is then 0.\n\nAn unknown field or a value of the wrong type (`null` included) fails\nthe node before the input is read.\n\n## Resources\n\nThe node keeps its one video on its disk while it runs: request\n`resources.requests[\"ephemeral-storage\"]` of at least the largest input\nvideo's size, with some room to spare.\n\nMemory does not grow with the video's length: frames are decoded and\nread one at a time. About 1 CPU and 768Mi of memory were enough for a\n320x240 video at 15 rows a second; larger frames need more. Time grows with\nthe frames processed: `fps` lowers it.\n\nThe model is in the image; the node needs no network. Progress is logged\nabout every 10 seconds. The node is `atomic`: its rows are passed on once\nthe whole video is read, and a failed node starts again from the start.\n\n## Log\n\nMediaPipe and TensorFlow Lite log the same harmless warnings on every start\n(`Sparsity tensors may not yet be fully supported`, for one). The node\nleaves out those it knows and logs how many they were. Errors, and warnings\nit does not know, are always logged.\n",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "fps": {
+        "title": "Frames per second",
+        "description": "Process frames at about this rate, sampled from the video's timeline; empty processes every frame.",
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "poses": {
+        "title": "People",
+        "description": "How many people are looked for in each frame, 1 to 4; default 1.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "default": 1
+      },
+      "points": {
+        "title": "Landmarks to keep",
+        "description": "Indices 0 to 32 of the landmarks to write, in this order, in landmarks and world alike (11 and 12 are the shoulders, 23 and 24 the hips); empty writes all 33.",
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        }
+      },
+      "world": {
+        "title": "World landmarks",
+        "description": "Write each person's points also in metres, from the middle of the hips; default true.",
+        "type": "boolean",
+        "default": true
+      },
+      "minConfidence": {
+        "title": "Minimum confidence",
+        "description": "The least confidence, 0 to 1, for a person to be detected, kept and tracked; default 0.5.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.5
+      }
+    }
+  }
+}

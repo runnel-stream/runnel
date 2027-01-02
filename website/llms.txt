@@ -25,7 +25,7 @@
 - Nodes get short-lived cloud credentials minted per node. Pipelines hold no keys.
 
 ## Limits, stated plainly
-- 43 rills, not hundreds of connectors. No asset lineage.
+- 44 rills, not hundreds of connectors. No asset lineage.
 - No third-party security audit, no compliance certificates, no hosted version.
 
 ## Pages
